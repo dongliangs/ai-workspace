@@ -14,6 +14,7 @@
  * ===========================================================================
  */
 import { stream, type StreamOptions } from '@/utils/request'
+import { resumeGenerationStream } from './generation'
 
 /** 检索命中的来源片段元数据（字段与后端保持一致） */
 export interface KnowledgeSource {
@@ -34,7 +35,7 @@ export interface KnowledgeSource {
 
 /** 知识库问答 SSE 事件 */
 export type KnowledgeChatEvent =
-  | { type: 'start' }
+  | { type: 'start'; conversationId?: number; model?: string }
   | { type: 'retrieval_start'; kbId: number }
   | { type: 'retrieval_result'; sources: KnowledgeSource[]; message?: string }
   | { type: 'text'; content: string }
@@ -46,6 +47,16 @@ export type KnowledgeChatEvent =
   }
   | { type: 'error'; message: string }
 
+/** 知识库问答流式附加回调 */
+export interface KnowledgeStreamOptions extends StreamOptions {
+  /** start 帧回传的会话 id（首次提问时后端自动创建） */
+  onConversationId?: (id: number) => void
+  /** start 帧下发的模型名，用于 TTFT 按模型维度上报 */
+  onModel?: (model: string) => void
+  /** 生成任务 id，用于断线恢复和主动取消 */
+  onGenerationId?: (id: string) => void
+}
+
 /**
  * 知识库问答：基于指定知识库检索文档片段，再交给 LLM 融合回答。
  *
@@ -54,24 +65,33 @@ export type KnowledgeChatEvent =
  * @param conversationId 会话 ID；为空时后端会自动创建 knowledge 类型会话
  * @param options 流式中断/超时控制
  */
-export async function* sendKnowledgeMessageStream(
-  kbId: number,
-  question: string,
-  conversationId: number | null,
-  options?: StreamOptions,
+async function* parseKnowledgeStream(
+  source: AsyncIterable<string>,
+  options?: KnowledgeStreamOptions,
+  fallback: {
+    kbId?: number
+    conversationId?: number | null
+  } = {},
 ): AsyncGenerator<KnowledgeChatEvent, void, unknown> {
-  const payload: Record<string, unknown> = { question }
-  if (conversationId != null) payload.conversation_id = conversationId
-
-  for await (const raw of stream(`/knowledge-bases/${kbId}/chat`, payload, options)) {
+  for await (const raw of source) {
     try {
       const obj = JSON.parse(raw) as Record<string, unknown>
       const eventType = obj.type as string
 
       if (eventType === 'start') {
-        yield { type: 'start' }
+        if (typeof obj.generation_id === 'string') {
+          options?.onGenerationId?.(obj.generation_id)
+        }
+        const id = Number(obj.conversation_id)
+        const startId = Number.isFinite(id) && id > 0 ? id : undefined
+        if (startId) options?.onConversationId?.(startId)
+        if (typeof obj.model === 'string') options?.onModel?.(obj.model)
+        yield { type: 'start', conversationId: startId, model: obj.model as string | undefined }
       } else if (eventType === 'retrieval_start') {
-        yield { type: 'retrieval_start', kbId: Number(obj.kb_id) || kbId }
+        yield {
+          type: 'retrieval_start',
+          kbId: Number(obj.kb_id) || fallback.kbId || 0,
+        }
       } else if (eventType === 'retrieval_result') {
         yield {
           type: 'retrieval_result',
@@ -84,7 +104,8 @@ export async function* sendKnowledgeMessageStream(
         yield {
           type: 'done',
           messageId: Number(obj.message_id) || 0,
-          conversationId: Number(obj.conversation_id) || conversationId || 0,
+          conversationId:
+            Number(obj.conversation_id) || fallback.conversationId || 0,
           sources: obj.sources as KnowledgeSource[] | undefined,
         }
       } else if (eventType === 'error') {
@@ -95,4 +116,31 @@ export async function* sendKnowledgeMessageStream(
       yield { type: 'text', content: raw }
     }
   }
+}
+
+export async function* sendKnowledgeMessageStream(
+  kbId: number,
+  question: string,
+  conversationId: number | null,
+  options?: KnowledgeStreamOptions,
+): AsyncGenerator<KnowledgeChatEvent, void, unknown> {
+  const payload: Record<string, unknown> = { question }
+  if (conversationId != null) payload.conversation_id = conversationId
+  yield* parseKnowledgeStream(
+    stream(`/knowledge-bases/${kbId}/chat`, payload, options),
+    options,
+    { kbId, conversationId },
+  )
+}
+
+export function resumeKnowledgeMessageStream(
+  generationId: string,
+  offset = 0,
+  options?: KnowledgeStreamOptions,
+) {
+  return parseKnowledgeStream(
+    resumeGenerationStream(generationId, offset, options),
+    options,
+    { conversationId: null },
+  )
 }

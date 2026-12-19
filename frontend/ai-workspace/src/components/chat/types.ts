@@ -18,10 +18,14 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   time: string
+  /** 关联的后端生成任务 id，用于断线后定位并续接同一条助手消息。 */
+  generationId?: string
   /** 流式生成中（打字机/工具运行态） */
   pending?: boolean
   /** 流式异常（断网/超时/HTTP错误）时的提示文案；有值时气泡下方渲染错误条 + 重试按钮 */
   error?: string
+  /** 错误是否允许直接重新生成；取消请求未送达时禁止，避免产生重复后台任务。 */
+  errorRetryable?: boolean
   /** Agent 执行步骤（Agent 模式） */
   steps?: AgentStep[]
   /** 工具调用卡片（Agent 模式） */

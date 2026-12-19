@@ -16,7 +16,11 @@ dist/
 venv/
 env/
 ENV/
-design/
+# 设计文档需要纳入版本管理；本地渲染预览图仍忽略。
+design/*
+!design/backend_architecture.md
+!design/backend_architecture.svg
+!design/agent_architecture.svg
 
 # ===== 环境变量 / 密钥（绝不提交）=====
 .env

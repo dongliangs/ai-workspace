@@ -16,21 +16,73 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import * as echarts from 'echarts'
+// ECharts 按需引入：只注册后端 generate_chart 会用到的三种图表（bar/line/pie）及
+// 对应组件，避免全量打包（全量约 1.1MB，按需可降到几百 KB）。
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import {
+  TitleComponent,
+  TooltipComponent,
+  LegendComponent,
+  GridComponent,
+  DatasetComponent,
+  TransformComponent,
+  AxisPointerComponent,
+} from 'echarts/components'
+import { LabelLayout, UniversalTransition } from 'echarts/features'
+import { CanvasRenderer } from 'echarts/renderers'
 import { Download, FileSpreadsheet } from 'lucide-vue-next'
 
+// 注册按需引入的图表类型、组件与渲染器
+echarts.use([
+  BarChart,
+  LineChart,
+  PieChart,
+  TitleComponent,
+  TooltipComponent,
+  LegendComponent,
+  GridComponent,
+  DatasetComponent,
+  TransformComponent,
+  AxisPointerComponent,
+  LabelLayout,
+  UniversalTransition,
+  CanvasRenderer,
+])
+
 const props = defineProps<{
-  option: Record<string, any>
+  option: Record<string, unknown>
   title?: string
 }>()
 
 const chartRef = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 
+interface ChartSeries {
+  type?: string
+  name?: string
+  data?: unknown[]
+}
+
+interface PieDatum {
+  name?: unknown
+  value?: unknown
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function csvCell(value: unknown): string {
+  return String(value ?? '').replace(/,/g, '，')
+}
+
 function initChart() {
   if (!chartRef.value) return
   chart = echarts.init(chartRef.value)
-  chart.setOption(props.option, true)
+  chart.setOption(props.option as echarts.EChartsCoreOption, true)
 }
 
 function resize() {
@@ -54,33 +106,41 @@ function downloadPng() {
 /** 下载数据：从 echarts option 提取 categories + values → CSV */
 function downloadData() {
   const opt = props.option
-  const series = opt.series as any[]
-  if (!series?.length) return
+  const series = Array.isArray(opt.series) ? opt.series as ChartSeries[] : []
+  if (!series.length) return
 
   // 提取分类轴
   let categories: string[] = []
-  if (opt.xAxis?.data) {
-    categories = opt.xAxis.data.map(String)
-  } else if (opt.angleAxis?.data) {
-    categories = opt.angleAxis.data.map(String)
+  const xAxis = asRecord(opt.xAxis)
+  const angleAxis = asRecord(opt.angleAxis)
+  if (Array.isArray(xAxis?.data)) {
+    categories = xAxis.data.map(String)
+  } else if (Array.isArray(angleAxis?.data)) {
+    categories = angleAxis.data.map(String)
   }
 
   // 饼图特殊处理：series.data = [{name, value}]
   const isPie = series.some(s => s.type === 'pie')
   let csv = ''
   if (isPie) {
-    const pieData = series[0].data as any[]
+    const pieData = (series[0].data ?? []) as PieDatum[]
     csv = '分类,值\n'
     pieData.forEach(d => {
-      csv += `${d.name},${d.value}\n`
+      csv += `${csvCell(d.name)},${csvCell(d.value)}\n`
     })
   } else {
     // 柱状图/折线图：分类 + 每个系列
-    const header = ['分类', ...series.map(s => s.name || 'series')].join(',')
+    const header = ['分类', ...series.map(s => csvCell(s.name || 'series'))].join(',')
     csv = header + '\n'
-    const maxLen = Math.max(categories.length, ...series.map(s => (s.data || []).length))
+    const maxLen = series.reduce(
+      (max, item) => Math.max(max, item.data?.length ?? 0),
+      categories.length,
+    )
     for (let i = 0; i < maxLen; i++) {
-      const row = [categories[i] || '', ...series.map(s => s.data?.[i] ?? '')].join(',')
+      const row = [
+        csvCell(categories[i]),
+        ...series.map(s => csvCell(s.data?.[i])),
+      ].join(',')
       csv += row + '\n'
     }
   }
@@ -107,7 +167,7 @@ onBeforeUnmount(() => {
 })
 
 watch(() => props.option, () => {
-  chart?.setOption(props.option, true)
+  chart?.setOption(props.option as echarts.EChartsCoreOption, true)
 }, { deep: true })
 </script>
 

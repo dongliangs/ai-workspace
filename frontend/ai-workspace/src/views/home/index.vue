@@ -1,4 +1,6 @@
 <script setup lang="ts">
+defineOptions({ name: 'HomeView' })
+
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {

@@ -25,7 +25,7 @@ from db.session import get_db
 from models.conversation import Conversation, ConversationType
 from models.message import Message, MessageRole
 from models.user import User
-from schemas.agent import AgentMessageCreate
+from schemas.agent import AgentMessageCreate, AgentAutoMessageCreate
 from services.agent_service import stream_agent_response
 from services.knowledge_service import get_knowledge_base
 from services.file_service import associate_files_with_message
@@ -39,41 +39,19 @@ router = APIRouter(
 )
 
 
-@router.post("/{conversation_id}/messages")
-async def create_agent_message(
-    conversation_id: int,
+async def _start_agent_stream(
+    conversation: Conversation,
     message_data: AgentMessageCreate,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    向 Agent 会话发送消息，以 SSE 流式返回 Agent 执行过程。
+    current_user: User,
+    db: AsyncSession,
+) -> GenerationStreamingResponse:
+    """Agent 发送公共逻辑：历史/绑定 → 存用户消息 → 构造上下文 → 返回 SSE。
 
-    流程：
-    1. 验证会话属于当前用户且类型为 agent
-    2. 查询历史消息
-    3. 保存用户消息 + 关联文件
-    4. 构造 AgentContext（system prompt + 历史 + 用户消息）
-    5. 流式返回 Agent 执行事件（SSE）
+    抽取后供两个入口复用：
+    - POST /agent/{id}/messages：向已有 Agent 会话发送；
+    - POST /agent/messages：首条消息一体化接口，必要时先创建会话（TTFT 优化）。
     """
-    # 1. 验证会话归属 + 类型
-    result = await db.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id,
-            Conversation.user_id == current_user.id,
-        )
-    )
-    conversation = result.scalar_one_or_none()
-    if conversation is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="会话不存在",
-        )
-    if conversation.type != ConversationType.AGENT:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该会话不是 Agent 类型，请使用普通消息接口",
-        )
+    conversation_id = conversation.id
 
     # 2. 查询历史消息
     result1 = await db.execute(
@@ -177,3 +155,85 @@ async def create_agent_message(
         ),
         generation=generation,
     )
+
+
+@router.post("/{conversation_id}/messages")
+async def create_agent_message(
+    conversation_id: int,
+    message_data: AgentMessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    向 Agent 会话发送消息，以 SSE 流式返回 Agent 执行过程。
+
+    流程：
+    1. 验证会话属于当前用户且类型为 agent
+    2. 查询历史消息
+    3. 保存用户消息 + 关联文件
+    4. 构造 AgentContext（system prompt + 历史 + 用户消息）
+    5. 流式返回 Agent 执行事件（SSE）
+    """
+    # 1. 验证会话归属 + 类型
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id,
+        )
+    )
+    conversation = result.scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="会话不存在",
+        )
+    if conversation.type != ConversationType.AGENT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该会话不是 Agent 类型，请使用普通消息接口",
+        )
+
+    return await _start_agent_stream(conversation, message_data, current_user, db)
+
+
+@router.post("/messages")
+async def create_agent_message_auto(
+    message_data: AgentAutoMessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Agent 首条消息一体化发送：创建会话与执行合并为一次 HTTP 请求。
+
+    TTFT 优化：新建 Agent 会话时省去前端“先创建会话再发消息”的一次 RTT。
+    会话信息通过 SSE 的 agent_start 事件回传 conversation_id。
+    """
+    if message_data.conversation_id is not None:
+        result = await db.execute(
+            select(Conversation).where(
+                Conversation.id == message_data.conversation_id,
+                Conversation.user_id == current_user.id,
+            )
+        )
+        conversation = result.scalar_one_or_none()
+        if conversation is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="会话不存在",
+            )
+        if conversation.type != ConversationType.AGENT:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="该会话不是 Agent 类型，请使用普通消息接口",
+            )
+    else:
+        title = (message_data.title or message_data.content).strip()[:30] or "新对话"
+        conversation = Conversation(
+            user_id=current_user.id,
+            title=title,
+            type=ConversationType.AGENT,
+        )
+        db.add(conversation)
+        await db.commit()
+        await db.refresh(conversation)
+
+    return await _start_agent_stream(conversation, message_data, current_user, db)

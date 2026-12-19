@@ -71,11 +71,11 @@
           <span class="user-menu text-sm truncate">
             {{ userInfo?.nickname || '小明' }}
             <el-icon>
-              <ArroeDown />
+              <ArrowDown />
             </el-icon>
           </span>
           <template #dropdown>
-            <el-dropdoen-menu>
+            <el-dropdown-menu>
               <el-dropdown-item>
                 个人设置
               </el-dropdown-item>
@@ -85,7 +85,7 @@
               >
                 退出登录
               </el-dropdown-item>
-            </el-dropdoen-menu>
+            </el-dropdown-menu>
           </template>
         </el-dropdown>
       </div>
@@ -95,8 +95,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { Bell, Search } from 'lucide-vue-next'
-import { ElDropdown } from 'element-plus'
+import { Bell, Search, ArrowDown } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 // import type { AuthUser } from '@/stores/auth'
 

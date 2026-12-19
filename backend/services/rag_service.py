@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import AsyncSessionLocal
 from core.async_execution import run_retrieval_sync
+from core.config import settings
 from models.conversation import Conversation
 from models.message import Message, MessageRole
 from models.document import KnowledgeDocument
@@ -114,6 +115,8 @@ async def rag_chat_stream(
             "type": "start",
             "generation_id": generation.generation_id,
             "conversation_id": conversation_id,
+            # 模型名随首帧下发，供前端 TTFT 按模型分维度上报
+            "model": settings.deepseek_model,
         })
         yield _sse({"type": "retrieval_start", "kb_id": kb_id})
 

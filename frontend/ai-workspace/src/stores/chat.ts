@@ -137,6 +137,30 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
+   * 接管后端一体化接口新创建的会话（TTFT 优化）。
+   *
+   * 首条消息不再由前端预建会话，而是等 SSE start/agent_start 事件回传 id 后
+   * 调用本方法补进侧栏列表并选中。已存在的 id 只同步 currentId，避免重复插入。
+   */
+  function adoptSession(id: number, title: string, type: ConversationType) {
+    if (sessions.value.some((s) => s.id === id)) {
+      // 一体化接口刚创建/正在续传的会话由当前流负责消息状态，
+      // 标记后让 ChatWorkspace 的 currentId watcher 跳过历史覆盖。
+      justCreated.value = true
+      currentId.value = id
+      return
+    }
+    sessions.value.unshift({
+      id,
+      title: title.slice(0, 30) || '新对话',
+      type,
+    })
+    total.value += 1
+    justCreated.value = true
+    currentId.value = id
+  }
+
+  /**
    * 选中某个会话（sidebar 点击对话记录时调用）。
    * 传 null 表示取消选中（新对话欢迎态）。
    */
@@ -160,6 +184,7 @@ export const useChatStore = defineStore('chat', () => {
     total,
     hasMore,
     createSession,
+    adoptSession,
     fetchRecent,
     loadMore,
     selectSession,

@@ -41,6 +41,12 @@
         <span class="arg-val">{{ formatVal(v) }}</span>
       </div>
     </div>
+
+    <!-- 联网搜索结果：渲染为可点击来源列表，不向用户展示裸 JSON。 -->
+    <WebSearchSources
+      v-if="tool.tool === 'web_search' && tool.status === 'success'"
+      :result="tool.result"
+    />
   </div>
 </template>
 
@@ -53,8 +59,11 @@ import {
   Calculator,
   FileSpreadsheet,
   BarChart3,
+  BookOpen,
+  Globe2,
   Wrench,
 } from 'lucide-vue-next'
+import WebSearchSources from './WebSearchSources.vue'
 
 /** 工具调用卡片数据 */
 interface ToolInvocation {
@@ -74,6 +83,8 @@ const TOOL_META: Record<string, { icon: Component; label: string }> = {
   calculator: { icon: Calculator, label: '计算器' },
   analyze_excel: { icon: FileSpreadsheet, label: 'Excel 分析' },
   generate_chart: { icon: BarChart3, label: '图表生成' },
+  knowledge_search: { icon: BookOpen, label: '知识库检索' },
+  web_search: { icon: Globe2, label: '联网搜索' },
 }
 
 const toolIcon = computed<Component>(

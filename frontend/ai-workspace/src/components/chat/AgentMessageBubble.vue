@@ -33,11 +33,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import MarkdownContent from './MarkdownContent.vue'
 import AgentSteps from './AgentSteps.vue'
 import ToolCard from './ToolCard.vue'
-import ChartRenderer from './ChartRenderer.vue'
+// ECharts 体积较大（即使按需注册也有数百 KB）。这里改为异步组件：
+// 只有 messages 中真的出现 generate_chart 成功结果、charts 非空并渲染 <ChartRenderer>
+// 时，浏览器才会去加载 ChartRenderer 及其 echarts 依赖 chunk；
+// 纯文本对话、知识库问答等场景不会为图表库付出首屏体积。
+const ChartRenderer = defineAsyncComponent(() => import('./ChartRenderer.vue'))
 
 /** Agent 执行步骤 */
 export interface AgentStep {
@@ -55,6 +59,11 @@ export interface ToolInvocation {
   result?: unknown
 }
 
+interface ChartToolResult {
+  echarts_option?: Record<string, unknown>
+  title?: string
+}
+
 const props = defineProps<{
   content: string
   steps: AgentStep[]
@@ -64,13 +73,13 @@ const props = defineProps<{
 
 /** generate_chart 成功的图表输出（从工具结果提取，渲染在正文下方） */
 const charts = computed(() => {
-  const list: { id: number; option: Record<string, any>; title: string }[] = []
+  const list: { id: number; option: Record<string, unknown>; title: string }[] = []
   for (const t of props.tools) {
     if (t.tool !== 'generate_chart' || t.status !== 'success') continue
-    const result = t.result as Record<string, any> | undefined
+    const result = t.result as ChartToolResult | undefined
     const option = result?.echarts_option
     if (option) {
-      list.push({ id: t.id, option, title: (result?.title as string) ?? '' })
+      list.push({ id: t.id, option, title: result?.title ?? '' })
     }
   }
   return list

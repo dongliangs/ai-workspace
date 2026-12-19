@@ -64,6 +64,11 @@ const router = createRouter({
           name: 'Workflow',
           component: () => import('@/views/workflow/workflow.vue'),
         },
+        {
+          path: 'observability',
+          name: 'Observability',
+          component: () => import('@/views/observability/index.vue'),
+        },
       ],
     },
   ],
@@ -73,7 +78,7 @@ const router = createRouter({
 // - AppLayout 下所有路由（/workspace、/chat、/agent、/knowledge）均需登录，未登录跳 /auth（带 redirect）
 // - /auth 已登录则跳 /workspace（避免重复登录）
 // - / 已登录则跳 /workspace（首页是未登录落地页）
-const PROTECTED_PATHS = ['/workspace', '/chat', '/agent', '/knowledge']
+const PROTECTED_PATHS = ['/workspace', '/chat', '/agent', '/knowledge', '/observability']
 
 router.beforeEach((to) => {
   const auth = useAuthStore()

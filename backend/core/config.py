@@ -47,6 +47,24 @@ class Settings(BaseSettings):
     # 半开状态下允许同时通过的最大探测请求数。
     llm_circuit_half_open_max_calls: int = Field(default=1, ge=1)
 
+    # ---- Agent 联网搜索配置 ----
+    # 当前实现使用 Tavily Search API。业务层只允许访问该固定地址，
+    # 不接受 LLM 传入的任意 URL，避免 SSRF 和任意内网探测。
+    web_search_provider: str = "tavily"
+    # 未配置时应用仍可启动，仅在 Agent 调用 web_search 时返回配置缺失提示。
+    web_search_api_key: SecretStr | None = None
+    web_search_base_url: str = "https://api.tavily.com/search"
+    # 单次搜索请求超时时间，单位：秒。
+    web_search_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # 默认返回条数。实际调用还会再次限制在 1-10 条，防止上下文过长。
+    web_search_max_results: int = Field(default=5, ge=1, le=10)
+    # 可重试故障的额外重试次数及指数退避基础等待时间。
+    web_search_max_retries: int = Field(default=1, ge=0, le=3)
+    web_search_retry_base_delay_seconds: float = Field(default=0.5, ge=0)
+    # 进程内 TTL + LRU 缓存。TTL=0 表示关闭缓存；多 worker 时各进程缓存独立。
+    web_search_cache_ttl_seconds: float = Field(default=600.0, ge=0)
+    web_search_cache_max_entries: int = Field(default=256, ge=1, le=5000)
+
     # ---- 文件上传配置 ----
     # 文件存储根目录（相对于项目根目录）
     upload_dir: str = "uploads"

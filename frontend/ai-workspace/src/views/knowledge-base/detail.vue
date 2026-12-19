@@ -300,7 +300,7 @@
                   type="button"
                   class="op-btn retry"
                   title="重新索引"
-                  @click="onRetry(row)"
+                  @click="onRetry(asKnowledgeDoc(row))"
                 >
                   <RefreshCw class="w-[13px] h-[13px]" />
                   重试
@@ -309,7 +309,7 @@
                   type="button"
                   class="op-btn danger"
                   title="删除"
-                  @click="confirmRemoveDoc(row)"
+                  @click="confirmRemoveDoc(asKnowledgeDoc(row))"
                 >
                   <Trash2 class="w-[13px] h-[13px]" />
                 </button>
@@ -455,7 +455,6 @@ import {
   Database,
   ChevronsRight,
 } from 'lucide-vue-next'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
 import type { KnowledgeDoc } from '@/api/knowledgeBase'
@@ -586,10 +585,20 @@ async function handleFiles(files: File[]) {
 /* -------------------------------------------------------------------------- */
 /*  文档操作：删除（二次确认）/ 重试索引                                        */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * el-table 经按需导入后，列插槽的 row 会被推断为通用 DefaultRow 类型。
+ * 本页表格数据固定是 KnowledgeDoc，这里统一在边界处收敛类型，
+ * 避免每个插槽里重复写断言。
+ */
+function asKnowledgeDoc(row: unknown): KnowledgeDoc {
+  return row as KnowledgeDoc
+}
+
 async function confirmRemoveDoc(doc: KnowledgeDoc) {
   try {
     await ElMessageBox.confirm(
-      `删除后「${doc.filename}」及其 ${doc.status === 'indexed' ? `${doc.chunk_count} 个索引片段` : '索引数据'}将一并删除。`,
+      `删除后「${doc.name}」及其 ${doc.status === 'indexed' ? `${doc.chunk_count} 个索引片段` : '索引数据'}将一并删除。`,
       '删除文档',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )

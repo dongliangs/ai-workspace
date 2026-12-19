@@ -1,4 +1,4 @@
-"""SSE 响应封装：统一处理客户端断连和生成任务清理。"""
+"""SSE 响应封装：把 HTTP 消费端与后台生成生产者解耦。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from starlette.responses import StreamingResponse
 
 from services.generation_manager import (
     GenerationHandle,
+    iterate_generation_events,
     is_generation_finished,
-    request_generation_cancel,
+    mark_generation_detached,
+    start_generation_pump,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,13 +27,9 @@ class GenerationStreamingResponse(StreamingResponse):
     Starlette 的 StreamingResponse 已经在后台监听 ASGI 的 http.disconnect
     事件。两个消费者同时读取 receive() 会竞争同一个 ASGI 消息，可能导致
     响应层漏掉断连事件。因此这里复用 Starlette 的断连检测，只在响应
-    退出时补充“标记取消原因 + 主动关闭业务异步生成器”两步。
-
-    这样可以保证客户端关闭页面、刷新连接或网络断开时：
-    1. 生成任务被标记为 client_disconnect；
-    2. 上游 LLM 流的 finally 逻辑尽快执行并释放 HTTP 连接；
-    3. 已经生成的部分内容有机会在服务层 finally 中持久化；
-    4. 活动生成注册表不会因断连而泄漏。
+    退出时解除当前 SSE 订阅，后台生产者继续执行并缓存事件。
+    页面刷新后可通过 generation id 查询快照或从指定事件序号恢复。
+    用户主动停止仍通过取消接口设置协作式 cancel_event。
     """
 
     def __init__(
@@ -41,6 +39,7 @@ class GenerationStreamingResponse(StreamingResponse):
         generation: GenerationHandle,
         status_code: int = 200,
     ) -> None:
+        self._source = content
         headers = {
             # 禁止浏览器和常见反向代理缓存 SSE 内容。
             "Cache-Control": "no-cache",
@@ -50,13 +49,19 @@ class GenerationStreamingResponse(StreamingResponse):
             "X-Generation-ID": generation.generation_id,
         }
         super().__init__(
-            content=content,
+            content=self._consume_events(),
             status_code=status_code,
             media_type="text/event-stream",
             headers=headers,
         )
         self.generation = generation
         self._disconnect_handled = False
+
+    async def _consume_events(self):
+        """订阅后台 pump，HTTP 响应不再直接拥有业务生成器。"""
+        start_generation_pump(self.generation, self._source)
+        async for frame in iterate_generation_events(self.generation):
+            yield frame
 
     async def __call__(
         self,
@@ -80,32 +85,32 @@ class GenerationStreamingResponse(StreamingResponse):
                 await self._handle_disconnect()
 
     async def _handle_disconnect(self) -> None:
-        """标记断连并关闭业务异步生成器。"""
+        """标记消费者断开，但不中断后台生产者。"""
         if self._disconnect_handled or is_generation_finished(self.generation):
             return
         self._disconnect_handled = True
-
-        # 只记录第一次原因。如果用户先点击“停止生成”，随后连接才关闭，
-        # 这里会保留更准确的 user 原因。
-        request_generation_cancel(
-            self.generation,
-            reason="client_disconnect",
+        mark_generation_detached(self.generation)
+        logger.info(
+            "SSE 客户端断开，后台继续生成 generation_id=%s",
+            self.generation.generation_id,
         )
 
-        close_method = getattr(self.body_iterator, "aclose", None)
-        if close_method is None:
-            return
 
-        try:
-            # aclose 会向业务生成器注入 GeneratorExit，触发其中的 finally
-            # 块关闭上游 LLM 流并保存部分内容。shield 防止响应任务当前
-            # 的取消信号立刻打断清理动作。
-            await asyncio.shield(close_method())
-        except asyncio.CancelledError:
-            # 清理已经由 shield 内部任务继续执行；这里不吞掉外层取消。
-            raise
-        except Exception:
-            logger.exception(
-                "关闭断连 SSE 生成器失败 generation_id=%s",
-                self.generation.generation_id,
-            )
+class GenerationReplayResponse(StreamingResponse):
+    """从指定事件序号回放已有内容，并继续订阅后续增量。"""
+
+    def __init__(
+        self,
+        generation: GenerationHandle,
+        *,
+        offset: int = 0,
+    ) -> None:
+        super().__init__(
+            content=iterate_generation_events(generation, offset=offset),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "X-Generation-ID": generation.generation_id,
+            },
+        )

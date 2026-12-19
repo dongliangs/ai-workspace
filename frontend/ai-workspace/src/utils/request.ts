@@ -6,7 +6,8 @@
  * 1. 统一 axios 实例：整个项目普通接口（JSON 收发）共用一个实例，baseURL / 超时 /
  *    header 默认值集中配置，避免每个 api 文件各自 new axios，保证行为一致。
  *
- * 2. 请求拦截器：每次请求自动从 auth store 读 token 注入 Authorization 头；
+ * 2. 请求认证：每次请求自动从 auth store 读取 access token 并注入
+ *    Authorization Bearer 请求头；
  *    额外处理 FormData——上传文件时不能强制设 application/json，否则会覆盖浏览器
  *    自动生成的 multipart/form-data; boundary=...，导致后端解析失败。
  *
@@ -42,8 +43,8 @@ import axios, {
   type AxiosResponse,
   type InternalAxiosRequestConfig,
 } from 'axios'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { createStreamParser, type StreamFrame } from './streamParser'
 
 /* -------------------------------------------------------------------------- */
 /*  类型定义                                                                   */
@@ -129,8 +130,7 @@ const service: AxiosInstance = axios.create({
 
 /**
  * 为什么在这里注入 token：
- * 业务页面发请求时只关心"调哪个接口、传什么参数"，不应每次手动塞 Authorization。
- * 集中在拦截器里从 auth store 读 token，一处维护，所有请求自动带上。
+ * 业务页面只关心调用哪个接口，认证头统一在请求拦截器中维护。
  *
  * 为什么还要处理 Content-Type：
  * 实例默认头设了 application/json，但上传文件时传 FormData，浏览器必须自己设置
@@ -139,10 +139,8 @@ const service: AxiosInstance = axios.create({
  */
 service.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    // 懒调用 useAuthStore：拦截器执行时 Pinia 已 install，避免模块加载顺序问题。
     const authStore = useAuthStore()
     if (authStore.token) {
-      // 约定 Bearer 方案；若后端用其他鉴权头，改这一处即可。
       config.headers.Authorization = `Bearer ${authStore.token}`
     }
 
@@ -219,7 +217,7 @@ service.interceptors.response.use(
       return res.data as unknown as AxiosResponse
     }
 
-    // 401：token 失效或未登录，统一登出 + 跳转登录页，拦截后续无意义请求。
+    // 401：token 失效或未登录，统一登出并跳转登录页。
     if (res.code === 401) {
       handleUnauthorized()
       return Promise.reject(new Error(res.message || '登录已失效，请重新登录'))
@@ -279,7 +277,7 @@ service.interceptors.response.use(
 /**
  * 为什么单独抽函数：
  * 401 可能出现在业务 code 或 HTTP status 两条路径，逻辑一致，抽出来复用避免重复。
- * 这里做两件事：清掉本地登录态（防止过期 token 继续被带出）+ 跳登录页。
+ * 这里做两件事：清掉本地登录态和用户缓存 + 跳登录页。
  */
 function handleUnauthorized() {
   const authStore = useAuthStore()
@@ -531,6 +529,20 @@ export interface StreamOptions {
    * 默认 60s（LLM 生成间隔远小于此值）；传 0 关闭。
    */
   idleTimeout?: number
+  /**
+   * fetch 即将发出时回调。用于 TTFT 计时：标记“网络等待”的起点，
+   * 与“首个响应头到达”“首个正文渲染”拆开观察。
+   */
+  onFetchStart?: () => void
+  /** 收到 Response 后、读取 body 前回调；可读取 X-Generation-ID 等响应头。 */
+  onResponse?: (response: Response) => void
+  /**
+   * 收到响应头时回调（参数为 HTTP 状态码）。用于区分服务端处理耗时
+   * 与服务端首 token 生成耗时，是 TTFT 归因的关键时间点。
+   */
+  onHeaders?: (status: number) => void
+  /** 收到完整 SSE/NDJSON 帧时回调。业务仍按 data 消费，event/id 可用于诊断或扩展协议。 */
+  onFrame?: (frame: StreamFrame) => void
 }
 
 /**
@@ -574,12 +586,20 @@ export async function* stream(
   data: Record<string, unknown>,
   options: StreamOptions = {},
 ): AsyncGenerator<string, void, unknown> {
-  const { signal, format, timeout = 0, idleTimeout = 60_000 } = options
+  const {
+    signal,
+    format,
+    timeout = 0,
+    idleTimeout = 60_000,
+    onFetchStart,
+    onResponse,
+    onHeaders,
+    onFrame,
+  } = options
 
   // 构造完整 URL：fetch 不走 axios 的 baseURL，需手动拼接。
   const fullUrl = `${FULL_BASE}${url}`
 
-  // 流式请求同样需要带 token 鉴权，这里从 auth store 读取。
   const authStore = useAuthStore()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -603,9 +623,9 @@ export async function* stream(
     }, timeout)
   }
   // 把外部 signal 和内部超时 signal 合并：任一触发都会中断。
-  const mergedSignal = signal
+  const merged = signal
     ? mergeSignals([signal, timeoutCtrl.signal])
-    : timeoutCtrl.signal
+    : { signal: timeoutCtrl.signal, cleanup: () => undefined }
 
   /**
    * 空闲超时：每收到一个数据块重置定时器。
@@ -625,6 +645,10 @@ export async function* stream(
     if (timer) clearTimeout(timer)
     if (idleTimer) clearTimeout(idleTimer)
   }
+  const clearResources = () => {
+    clearTimers()
+    merged.cleanup()
+  }
 
   armIdleTimer()
 
@@ -632,14 +656,16 @@ export async function* stream(
   // 这里捕获并转成带错误码的 StreamError，调用方据 code 给出针对性提示。
   let response: Response
   try {
+    // TTFT 时间点 1：fetch 即将发出（建连 + 网络等待的起点）
+    onFetchStart?.()
     response = await fetch(fullUrl, {
       method: 'POST',
       headers,
       body: JSON.stringify(data),
-      signal: mergedSignal,
+      signal: merged.signal,
     })
   } catch (err) {
-    clearTimers()
+    clearResources()
     if (err instanceof DOMException && err.name === 'AbortError') {
       if (timedOut) throw new StreamError('timeout', '请求超时，请检查网络后重试')
       throw err // 用户主动中断，原样抛出，调用方静默处理
@@ -647,9 +673,13 @@ export async function* stream(
     throw new StreamError('network', '网络连接失败，请检查网络后重试')
   }
 
+  // TTFT 时间点 2：收到响应头（服务端已处理完请求并开始回写）
+  onHeaders?.(response.status)
+  onResponse?.(response)
+
   // HTTP 非 2xx：尝试解析错误信息并抛出，让调用方 catch。
   if (!response.ok) {
-    clearTimers()
+    clearResources()
     let msg = `请求失败（${response.status}）`
     try {
       const errBody = await response.json()
@@ -665,7 +695,7 @@ export async function* stream(
 
   // body 为空（后端没返回流）：直接结束。
   if (!response.body) {
-    clearTimers()
+    clearResources()
     return
   }
 
@@ -675,8 +705,7 @@ export async function* stream(
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder('utf-8')
-  // 缓冲区：一次 read() 可能读到半条消息（跨块），需攒够完整消息再处理。
-  let buffer = ''
+  const parser = createStreamParser(detectedFormat)
   // 是否已成功读取过数据块：用于区分"一个字都没收到"与"收到一半断流"两种提示文案。
   let received = false
 
@@ -689,58 +718,24 @@ export async function* stream(
       armIdleTimer()
       received = true
 
-      // 把二进制 chunk 解码成文本，追加到缓冲区。
-      buffer += decoder.decode(value, { stream: true })
-
-      // 按格式切分缓冲区，提取完整消息，剩余半条留在 buffer 等下一块。
-      if (detectedFormat === 'sse') {
-        // SSE 以 \n\n 分隔事件，一个事件内可能有多行 data:，需拼接。
-        let sepIndex: number
-        while ((sepIndex = buffer.indexOf('\n\n')) !== -1) {
-          const rawEvent = buffer.slice(0, sepIndex)
-          buffer = buffer.slice(sepIndex + 2)
-
-          // 一个 SSE 事件可能含多行 data:，按规范拼成一条。
-          const dataLines = rawEvent
-            .split('\n')
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).trim())
-
-          if (dataLines.length === 0) continue
-          const payload = dataLines.join('\n')
-
-          // [DONE] 是 OpenAI 约定的流结束标记，收到即终止生成器。
-          if (payload === '[DONE]') return
-
-          // yield 出去让调用方消费（通常是 JSON 字符串，调用方自行 JSON.parse）。
-          yield payload
-        }
-      } else {
-        // NDJSON：每行一个完整 JSON，以 \n 分隔。
-        let newlineIndex: number
-        while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
-          const line = buffer.slice(0, newlineIndex).trim()
-          buffer = buffer.slice(newlineIndex + 1)
-          if (line) yield line
-        }
+      const frames = parser.push(decoder.decode(value, { stream: true }))
+      for (const frame of frames) {
+        onFrame?.(frame)
+        // [DONE] 是 OpenAI 约定的流结束标记，收到即终止生成器。
+        if (frame.data === '[DONE]') return
+        yield frame.data
       }
     }
 
-    // 流结束后，缓冲区可能还有最后一条没换行符结尾的残余数据。
-    buffer += decoder.decode() // flush decoder
-    if (buffer.trim()) {
-      if (detectedFormat === 'sse') {
-        // 处理最后一条不以 \n\n 结尾的事件。
-        const dataLines = buffer
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trim())
-        if (dataLines.length > 0) {
-          const payload = dataLines.join('\n')
-          if (payload !== '[DONE]') yield payload
-        }
-      } else if (buffer.trim()) {
-        yield buffer.trim()
+    // 先把解码器尾部和解析器残帧提交，再正常结束。
+    const frames = [
+      ...parser.push(decoder.decode()),
+      ...parser.finish(),
+    ]
+    for (const frame of frames) {
+      onFrame?.(frame)
+      if (frame.data !== '[DONE]') {
+        yield frame.data
       }
     }
   } catch (err) {
@@ -769,7 +764,7 @@ export async function* stream(
     // 已 done/errored 的流 cancel 是 no-op 或 reject，吞掉即可。
     reader.cancel().catch(() => undefined)
     reader.releaseLock()
-    clearTimers()
+    clearResources()
   }
 }
 
@@ -779,16 +774,35 @@ export async function* stream(
  * 为什么需要：流式请求同时面临"用户手动停止"和"内部超时"两个中断来源，
  * fetch 只接受一个 signal，用合并器把两者汇总成一个。
  */
-function mergeSignals(signals: AbortSignal[]): AbortSignal {
+function mergeSignals(signals: AbortSignal[]): {
+  signal: AbortSignal
+  cleanup: () => void
+} {
   const controller = new AbortController()
+  const listeners: {
+    signal: AbortSignal
+    handler: () => void
+  }[] = []
+
   for (const sig of signals) {
     if (sig.aborted) {
       controller.abort()
       break
     }
-    sig.addEventListener('abort', () => controller.abort(), { once: true })
+    const handler = () => controller.abort()
+    sig.addEventListener('abort', handler, { once: true })
+    listeners.push({ signal: sig, handler })
   }
-  return controller.signal
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      for (const { signal: source, handler } of listeners) {
+        source.removeEventListener('abort', handler)
+      }
+      listeners.length = 0
+    },
+  }
 }
 
 /** 导出原始实例：极少数自定义场景可直接操作实例。 */

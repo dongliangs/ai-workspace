@@ -122,6 +122,7 @@ import {
   MessageSquare,
   BookOpen,
   Bot,
+  Activity,
   Workflow,
 } from 'lucide-vue-next'
 import { computed, watch, type Component } from 'vue'
@@ -142,6 +143,7 @@ const navItems: NavItem[] = [
   // { label: '文件', path: '/files', icon: FileText },
   { label: '知识库', path: '/knowledge', icon: BookOpen },
   { label: 'Agent', path: '/agent', icon: Bot },
+  { label: '可观测性', path: '/observability', icon: Activity },
   { label: '工作流', path: '/workflow', icon: Workflow },
   // { label: '设置', path: '/settings', icon: Settings },
 ]

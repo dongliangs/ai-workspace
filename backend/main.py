@@ -17,6 +17,7 @@ from api.knowledge_base import router as knowledge_base_router
 from api.document import router as document_router
 from api.knowledge_chat import router as knowledge_chat_router
 from api.generation import router as generation_router
+from api.telemetry import router as telemetry_router
 from agent.bootstrap import register_all_tools
 from core.async_execution import shutdown_executors
 from core.security import initialize_rsa_keys
@@ -71,6 +72,8 @@ app.include_router(knowledge_base_router, prefix="/api")
 app.include_router(document_router, prefix="/api")
 app.include_router(knowledge_chat_router, prefix="/api")
 app.include_router(generation_router, prefix="/api")
+# 前端性能指标（TTFT）上报
+app.include_router(telemetry_router, prefix="/api")
 
 #统一处理HttpException
 @app.exception_handler(HTTPException)

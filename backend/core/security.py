@@ -151,7 +151,6 @@ def create_access_token(
     )
 
 # 获取Authorization Bearer Token
-
 bearer_scheme = HTTPBearer()
 
 #获取当前登录用户

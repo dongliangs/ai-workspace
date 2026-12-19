@@ -10,6 +10,7 @@ import {
   Calculator,
   BarChart3,
   BookOpen,
+  Globe2,
 } from 'lucide-vue-next'
 import { useChatStore } from '@/stores/chat'
 import type { ConversationType } from '@/api/conversation'
@@ -95,6 +96,7 @@ export function useChatMode(mode: ChatMode) {
     { id: 'analyze_excel', name: 'Excel 分析', desc: '数据表格分析', icon: FileSpreadsheet },
     { id: 'generate_chart', name: '图表生成', desc: '可视化图表', icon: BarChart3 },
     { id: 'knowledge_search', name: '知识库检索', desc: '检索绑定的知识库', icon: BookOpen },
+    { id: 'web_search', name: '联网搜索', desc: '搜索最新公开信息', icon: Globe2 },
   ]
 
   const selectedTools = ref<string[]>([])

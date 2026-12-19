@@ -4,6 +4,7 @@
     <div
       ref="bodyRef"
       class="chat-body"
+      @scroll="onBodyScroll"
     >
       <!-- 顶部上下文插槽：知识库问答的知识库信息头卡 -->
       <slot name="header" />
@@ -41,7 +42,7 @@
       v-model:input="input"
       v-model:attachments="attachments"
       :offline="offline"
-      :loading="loading"
+      :loading="loading || recovering"
       :placeholder="resolvedPlaceholder"
       :can-send="canSend"
       :allow-upload="mode !== 'knowledge'"
@@ -191,7 +192,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Wrench, ChevronDown, BookOpen, Check, X } from 'lucide-vue-next'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
@@ -202,6 +202,7 @@ import ChatInputBar from './ChatInputBar.vue'
 import { useChatMode, type ChatMode } from '@/composables/chat/useChatMode'
 import { useChatMessages } from '@/composables/chat/useChatMessages'
 import { useStreamReply } from '@/composables/chat/useStreamReply'
+import { trackEvent } from '@/utils/observability'
 import type { Conversation } from '@/api/conversation'
 import type { ChatMessage, MessageAttachment, Suggestion } from './types'
 
@@ -235,6 +236,12 @@ const userInitial = computed(() => authStore.user?.nickname?.substring(0, 1) || 
  * 前端不预建（避免在普通会话列表里插入空会话），这里只记录后端回传的 id 供后续消息复用。
  */
 const knowledgeConvId = ref<number | null>(null)
+
+/**
+ * 首条消息标题缓存：一体化接口创建会话后，用发送时的用户输入生成侧栏标题。
+ * 回调发生在流式过程中，无法再拿到当时的输入，因此先暂存。
+ */
+let pendingConversationTitle = ''
 
 /* 模式配置（欢迎态 / 建议卡 / 占位符 / Agent 工具选择） */
 const {
@@ -279,7 +286,11 @@ const agentKbName = computed(
 /** 打开/关闭知识库下拉（与工具下拉互斥） */
 function toggleKbPopover() {
   kbPopoverOpen.value = !kbPopoverOpen.value
-  if (kbPopoverOpen.value) toolPopoverOpen.value = false
+  if (kbPopoverOpen.value) {
+    toolPopoverOpen.value = false
+    // 空闲预取可能尚未执行（或已跳过）：首次打开下拉时按需补齐，避免空列表
+    if (!kbStore.bases && !kbStore.loading) kbStore.fetchAll()
+  }
 }
 
 /** 打开/关闭工具下拉（与知识库下拉互斥） */
@@ -343,12 +354,23 @@ function restoreAgentKb(conv: Conversation) {
 
 /* 滚动容器 + 滚动到底部（先于 useChatMessages 定义，供其历史加载后滚动） */
 const bodyRef = ref<HTMLElement | null>(null)
+const followOutput = ref(true)
 
 function scrollToBottom() {
   nextTick(() => {
     const el = bodyRef.value
     if (el) el.scrollTop = el.scrollHeight
   })
+}
+
+function onBodyScroll() {
+  const el = bodyRef.value
+  if (!el) return
+  followOutput.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+
+function scrollToOutput() {
+  if (followOutput.value) scrollToBottom()
 }
 
 /* 消息 / 输入 / 附件状态 + 历史会话加载 */
@@ -364,11 +386,18 @@ const {
 } = useChatMessages(scrollToBottom)
 
 /* 流式回复（普通 Chat / Agent / 知识库问答）+ loading / 停止 */
-const { loading, stop, runReply } = useStreamReply({
+const {
+  loading,
+  stop,
+  dispose,
+  runReply,
+  recoverPendingGeneration,
+  retryPendingCancellations,
+} = useStreamReply({
   messages,
   uid,
   now,
-  scrollToBottom,
+  scrollToBottom: scrollToOutput,
   mode: props.mode,
   selectedTools,
   // 知识库问答：把检索范围带给问答接口
@@ -379,13 +408,118 @@ const { loading, stop, runReply } = useStreamReply({
   },
   // Agent 模式：绑定知识库随消息发送（服务端校验归属后注入 AgentContext）
   agentKnowledgeBaseId: () => agentKbId.value,
+  // 新建会话由后端一体化接口创建并通过首帧回传 id（TTFT 优化）
+  onConversationCreated: (id) => {
+    trackEvent('conversation_create', {
+      mode: props.mode,
+      conversation_id: id,
+      is_integrated: true,
+    })
+    if (props.mode === 'knowledge') {
+      knowledgeConvId.value = id
+      return
+    }
+    chatStore.adoptSession(id, pendingConversationTitle, currentType.value)
+  },
+  // TTFT 分维度：知识库问答或 Agent 绑定知识库都记为“已绑定知识库”
+  isKnowledgeBound: () => props.mode === 'knowledge' || agentKbId.value != null,
+  onBeforeRecovery: async (id) => {
+    if (props.mode === 'knowledge') {
+      knowledgeConvId.value = id
+    } else {
+      chatStore.adoptSession(id, pendingConversationTitle, currentType.value)
+    }
+    await loadConversation(id, restoreAgentKb)
+  },
 })
 
 /** 网络状态：断网时输入栏上方显示警告条，并阻止发送新消息 */
 const offline = ref(typeof navigator !== 'undefined' ? !navigator.onLine : false)
+const recovering = ref(false)
+const recoverAfterStream = ref(false)
+let queuedRecoveryConversationId: number | null | undefined
+let workspaceUnmounted = false
+
+function currentConversationId(): number | null {
+  if (props.mode === 'knowledge') {
+    return knowledgeConvId.value ?? props.knowledgeConversationId ?? null
+  }
+  return chatStore.currentId
+}
+
+async function tryRecoverPendingGeneration(
+  targetConversationId: number | null = currentConversationId(),
+): Promise<boolean> {
+  if (workspaceUnmounted) return false
+  if (recovering.value) {
+    queuedRecoveryConversationId = targetConversationId
+    return false
+  }
+  if (loading.value || offline.value) return false
+  recovering.value = true
+  try {
+    const cancellationRetry = await retryPendingCancellations()
+    if (cancellationRetry.failed > 0) {
+      ElMessage.warning('部分停止请求仍未送达，下次联网时会继续重试')
+    }
+    if (workspaceUnmounted) return true
+    const result = await recoverPendingGeneration({
+      conversationId: targetConversationId,
+      skipCancellationRetry: cancellationRetry.attempted > 0,
+    })
+    if (!result) return false
+
+    if (result.status === 'cancelling') {
+      if (cancellationRetry.failed === 0) {
+        ElMessage.warning('停止请求尚未送达，下次联网时会重试取消')
+      }
+    } else if (result.status === 'unavailable') {
+      ElMessage.warning('检测到未完成的回答，网络恢复后将自动续接')
+      return true
+    }
+    if (result.status === 'missing') return false
+
+    const conversationId = result.conversationId
+    if (conversationId != null) {
+      if (props.mode === 'knowledge') {
+        knowledgeConvId.value = conversationId
+      } else {
+        chatStore.adoptSession(
+          conversationId,
+          pendingConversationTitle,
+          currentType.value,
+        )
+      }
+    }
+
+    if (result.needsHistoryReload && conversationId != null) {
+      await loadConversation(conversationId, restoreAgentKb)
+    }
+    return true
+  } finally {
+    recovering.value = false
+    if (
+      queuedRecoveryConversationId !== undefined &&
+      !offline.value &&
+      !loading.value &&
+      !workspaceUnmounted
+    ) {
+      const queuedConversationId = queuedRecoveryConversationId
+      queuedRecoveryConversationId = undefined
+      void tryRecoverPendingGeneration(queuedConversationId)
+    }
+  }
+}
+
 function handleOnline() {
   offline.value = false
   ElMessage.success('网络已恢复')
+  if (loading.value) {
+    // 在线事件可能早于断流异常收尾；等活动请求释放后再尝试续接。
+    recoverAfterStream.value = true
+  } else {
+    void tryRecoverPendingGeneration()
+  }
 }
 function handleOffline() {
   offline.value = true
@@ -394,9 +528,16 @@ function handleOffline() {
 
 /** 是否可发送：无历史加载中、有内容且无上传中的附件 */
 const canSend = computed(() => {
+  if (recovering.value) return false
   if (historyLoading.value) return false
   if (hasUploading.value) return false
   return input.value.trim().length > 0
+})
+
+watch(loading, (isLoading) => {
+  if (isLoading || !recoverAfterStream.value) return
+  recoverAfterStream.value = false
+  if (!offline.value) void tryRecoverPendingGeneration()
 })
 
 /* ------------------------------------------------------------------ */
@@ -404,8 +545,9 @@ const canSend = computed(() => {
 /* ------------------------------------------------------------------ */
 watch(
   () => chatStore.currentId,
-  (id) => {
+  async (id) => {
     if (id == null) {
+      dispose()
       messages.value = []
       attachments.value = []
       hasUploading.value = false
@@ -418,11 +560,14 @@ watch(
       return
     }
     // 切换到已有会话：清空当前消息并加载历史（Agent 会话同时恢复绑定）
+    dispose()
     messages.value = []
     attachments.value = []
     hasUploading.value = false
     input.value = ''
-    loadConversation(id, restoreAgentKb)
+    await loadConversation(id, restoreAgentKb)
+    if (chatStore.currentId !== id) return
+    await tryRecoverPendingGeneration(id)
   },
 )
 
@@ -430,29 +575,75 @@ watch(
  * （kb 信息在 KnowledgeView 中异步加载，绑定 id 迟于挂载到达，故用 watch） */
 watch(
   () => props.knowledgeConversationId,
-  (id) => {
+  async (id) => {
     if (props.mode !== 'knowledge' || id == null) return
     if (knowledgeConvId.value === id) return
+    dispose()
     knowledgeConvId.value = id
-    loadConversation(id)
+    await loadConversation(id)
+    if (knowledgeConvId.value !== id) return
+    await tryRecoverPendingGeneration(id)
   },
   { immediate: true },
 )
+
+/**
+ * 非关键预取延迟到浏览器空闲时执行（TTFT 优化）。
+ * Agent 知识库列表只用于绑定下拉，不参与首条消息发送；若在挂载时立即请求，
+ * 会和首条消息的 fetch 争夺带宽与连接，拉高首字时间。
+ */
+let idleHandle: number | null = null
+function runWhenIdle(task: () => void) {
+  if (typeof requestIdleCallback === 'function') {
+    idleHandle = requestIdleCallback(
+      () => {
+        idleHandle = null
+        task()
+      },
+      { timeout: 2000 },
+    )
+  } else {
+    // Safari 等不支持 requestIdleCallback 的环境退化为短延时
+    idleHandle = window.setTimeout(() => {
+      idleHandle = null
+      task()
+    }, 300)
+  }
+}
+
+/** 卸载时取消尚未执行的空闲任务，避免组件销毁后仍发起请求 */
+function cancelIdleTask() {
+  if (idleHandle == null) return
+  if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idleHandle)
+  else clearTimeout(idleHandle)
+  idleHandle = null
+}
 
 /**
  * 页面挂载后：
  * 1. 如果 store 里有 pendingPrompt（从 workspace 跳转过来），消费它作为首条消息发送
  * 2. 否则如果已有 currentId（从 sidebar 直接点进会话），加载该会话的信息与历史消息
  */
-onMounted(() => {
+onMounted(async () => {
+  workspaceUnmounted = false
   // 全局网络状态监听：断网/恢复时更新警告条并 toast 提示
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
 
-  // Agent 模式：预载知识库列表（供绑定下拉；知识库页已加载过则复用缓存）
-  if (props.mode === 'agent' && !kbStore.bases && !kbStore.loading) {
-    kbStore.fetchAll()
+  // Agent 模式：知识库列表属于绑定下拉的附属数据，延后到空闲时预取；
+  // 若本次是“带问题直达发送”（pendingPrompt），直接跳过，优先保证首字带宽。
+  if (
+    props.mode === 'agent' &&
+    !chatStore.pendingPrompt &&
+    !kbStore.bases &&
+    !kbStore.loading
+  ) {
+    runWhenIdle(() => kbStore.fetchAll())
   }
+
+  // 刷新后优先续接未完成生成，避免清空消息后丢失后台正在产出的回答。
+  if (await tryRecoverPendingGeneration(currentConversationId())) return
+  if (workspaceUnmounted) return
 
   const pending = chatStore.pendingPrompt
   if (pending) {
@@ -464,8 +655,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  workspaceUnmounted = true
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
+  cancelIdleTask()
+  dispose()
 })
 
 /* ------------------------------------------------------------------ */
@@ -473,7 +667,7 @@ onBeforeUnmount(() => {
 /* ------------------------------------------------------------------ */
 async function onSend(text?: string) {
   const content = (text ?? input.value).trim()
-  if (!content || loading.value) return
+  if (!content || loading.value || recovering.value) return
 
   // 历史消息加载中：此时发送会与历史覆盖形成竞态，直接拦截
   if (historyLoading.value) {
@@ -494,18 +688,13 @@ async function onSend(text?: string) {
   }
 
   // 会话 id：
-  // - knowledge：后端在首次提问时自动创建 knowledge 会话，前端不预建避免产生空会话
-  // - chat / agent：无选中会话时用消息前 30 字符作 title 创建
-  let conversationId: number | null
-  if (props.mode === 'knowledge') {
-    conversationId = knowledgeConvId.value
-  } else {
-    if (chatStore.currentId == null) {
-      await chatStore.createSession(content.slice(0, 30), currentType.value)
-    }
-    conversationId = chatStore.currentId
-    if (conversationId == null) return
-  }
+  // - knowledge：后端在首次提问时自动创建 knowledge 会话；
+  // - chat / agent：首条消息也交给后端一体化接口创建，前端不再先 await
+  //   createSession，从而省掉“先建会话再发消息”的一次 RTT（TTFT 优化）。
+  const conversationId =
+    props.mode === 'knowledge' ? knowledgeConvId.value : chatStore.currentId
+  // 记录标题，等 start/agent_start 回传新会话 id 后补进侧栏列表
+  pendingConversationTitle = content.slice(0, 30)
 
   // 收集已上传文件的 file_id
   const fileIds = attachments.value.flatMap((a) =>
@@ -523,6 +712,13 @@ async function onSend(text?: string) {
     content,
     time: now(),
     attachments: userAttachments.length ? userAttachments : undefined,
+  })
+  trackEvent('message_send', {
+    mode: props.mode,
+    conversation_id: conversationId,
+    is_new_conversation: conversationId == null,
+    content_length: content.length,
+    attachment_count: fileIds.length,
   })
   input.value = ''
   attachments.value = []

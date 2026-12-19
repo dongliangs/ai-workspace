@@ -6,6 +6,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'WorkflowView' })
+
 // import ChatWorkspace from '@/components/chat/ChatWorkspace.vue'
 
 </script>

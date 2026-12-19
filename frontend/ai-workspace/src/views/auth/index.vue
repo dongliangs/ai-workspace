@@ -287,6 +287,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'AuthView' })
+
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Mail, Lock, User, Eye, EyeOff, Loader2 } from 'lucide-vue-next'
@@ -302,7 +304,7 @@ const mode = ref<AuthMode>('login')
 const remembered = authStore.rememberedCredentials()
 const loginForm = reactive({
   email: remembered.email,
-  password: remembered.password,
+  password: '',
   remember: !!remembered.email,
 })
 

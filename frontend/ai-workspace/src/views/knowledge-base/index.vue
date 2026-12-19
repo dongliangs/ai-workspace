@@ -258,7 +258,6 @@ import {
   Landmark,
   Briefcase,
 } from 'lucide-vue-next'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
 import type { KnowledgeBase } from '@/api/knowledgeBase'

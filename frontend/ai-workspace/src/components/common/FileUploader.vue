@@ -1,7 +1,7 @@
 <template>
   <!-- 附件 chip 列表：渲染在组件放置位置 -->
   <div
-    v-if="files.length"
+    v-if="files?.length"
     class="attach-chips"
   >
     <span
@@ -64,9 +64,9 @@
  */
 import { ref, watch } from 'vue'
 import { FileSpreadsheet, X } from 'lucide-vue-next'
-import { ElMessage } from 'element-plus'
 import { uploadFile } from '@/api/file'
 import type { UploadProgress } from '@/utils/request'
+import { trackEvent } from '@/utils/observability'
 
 /** 单个附件的状态 */
 export interface UploadFile {
@@ -136,6 +136,12 @@ async function onFileChange(e: Event) {
   if (!target.files) return
 
   for (const f of Array.from(target.files)) {
+    const startedAt = performance.now()
+    const extension = f.name.includes('.') ? f.name.split('.').pop()?.toLowerCase() ?? '' : ''
+    trackEvent('upload_start', {
+      size_bytes: f.size,
+      extension,
+    })
     const uid = nextUid()
     const file: UploadFile = {
       uid,
@@ -162,6 +168,11 @@ async function onFileChange(e: Event) {
         item.progress = 100
       }
       syncToParent()
+      trackEvent('upload_success', {
+        size_bytes: f.size,
+        extension,
+        duration_ms: Math.round(performance.now() - startedAt),
+      })
     } catch {
       const item = internalFiles.value.find((x) => x.uid === uid)
       if (item) {
@@ -169,6 +180,15 @@ async function onFileChange(e: Event) {
       }
       syncToParent()
       ElMessage.error(`文件 ${f.name} 上传失败`)
+      trackEvent(
+        'upload_error',
+        {
+          size_bytes: f.size,
+          extension,
+          duration_ms: Math.round(performance.now() - startedAt),
+        },
+        { level: 'warn' },
+      )
     }
   }
 

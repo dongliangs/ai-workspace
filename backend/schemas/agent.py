@@ -20,3 +20,16 @@ class AgentMessageCreate(BaseModel):
     # 绑定的知识库 id（可选）：绑定后 Agent 可调用 knowledge_search 检索该知识库，
     # 由服务端校验归属并注入，LLM 无法伪造
     kb_id: int | None = None
+
+
+class AgentAutoMessageCreate(AgentMessageCreate):
+    """Agent 首条消息“创建会话 + 发送”一体化请求体（TTFT 优化）。
+
+    不传 conversation_id 时，后端在同一个请求内创建 agent 会话并写入消息，
+    避免前端先建会话再发消息的额外 RTT。
+    """
+
+    # 已有会话 id；为空表示新建会话
+    conversation_id: int | None = None
+    # 新会话标题；为空时后端截取 content 前 30 个字符
+    title: str | None = None

@@ -23,8 +23,10 @@ from services.generation_manager import (
 @pytest.fixture(autouse=True)
 def clear_generation_registry():
     generation_manager._active_generations.clear()
+    generation_manager._generation_snapshots.clear()
     yield
     generation_manager._active_generations.clear()
+    generation_manager._generation_snapshots.clear()
 
 
 class _FakeSessionContext:

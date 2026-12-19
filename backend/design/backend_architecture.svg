@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" role="img" aria-labelledby="title desc">
+  <title id="title">AI WorkSpace 后端整体架构组织图</title>
+  <desc id="desc">按客户端、API 接入、业务编排、核心能力和数据外部服务五层展示后端模块与主要依赖关系。</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/>
+    </marker>
+    <style>
+      .title { font: 700 26px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#0f172a; }
+      .subtitle { font: 13px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#64748b; }
+      .layer-title { font: 700 14px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#334155; }
+      .box-title { font: 700 13px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#0f172a; }
+      .box-text { font: 11px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#475569; }
+      .tiny { font: 10px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#64748b; }
+      .edge-label { font: 10px 'Segoe UI','Microsoft YaHei',sans-serif; fill:#64748b; }
+      .client { fill:#eff6ff; stroke:#93c5fd; }
+      .api { fill:#f8fafc; stroke:#94a3b8; }
+      .service { fill:#ecfdf5; stroke:#86efac; }
+      .core { fill:#fff7ed; stroke:#fdba74; }
+      .transverse { fill:#f5f3ff; stroke:#c4b5fd; }
+      .data { fill:#fdf2f8; stroke:#f9a8d4; }
+      .external { fill:#f1f5f9; stroke:#cbd5e1; }
+      .layer { fill:#ffffff; stroke:#e2e8f0; stroke-width:1.5; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1100" fill="#ffffff"/>
+  <text x="56" y="42" class="title">AI WorkSpace · 后端整体架构组织图</text>
+  <text x="56" y="68" class="subtitle">V0.4 · 以 FastAPI 为入口，分接入、编排、核心能力、数据与外部服务五层</text>
+
+  <g transform="translate(1120,30)">
+    <rect x="0" y="0" width="14" height="14" rx="3" class="client"/>
+    <text x="20" y="12" class="tiny">客户端</text>
+    <rect x="86" y="0" width="14" height="14" rx="3" class="service"/>
+    <text x="106" y="12" class="tiny">业务编排</text>
+    <rect x="194" y="0" width="14" height="14" rx="3" class="core"/>
+    <text x="214" y="12" class="tiny">核心能力</text>
+    <rect x="302" y="0" width="14" height="14" rx="3" class="data"/>
+    <text x="322" y="12" class="tiny">数据/外部</text>
+  </g>
+
+  <!-- 1. 客户端 -->
+  <rect x="40" y="90" width="1520" height="92" rx="8" class="layer"/>
+  <text x="60" y="116" class="layer-title">① 客户端与请求模式</text>
+  <rect x="72" y="128" width="260" height="40" rx="6" class="client"/>
+  <text x="202" y="144" text-anchor="middle" class="box-title">Vue 3 SPA</text>
+  <text x="202" y="159" text-anchor="middle" class="box-text">工作台 / 会话 / 知识库 / Agent</text>
+
+  <rect x="380" y="128" width="300" height="40" rx="6" class="client"/>
+  <text x="530" y="144" text-anchor="middle" class="box-title">普通 Chat</text>
+  <text x="530" y="159" text-anchor="middle" class="box-text">文本流式生成</text>
+
+  <rect x="720" y="128" width="360" height="40" rx="6" class="client"/>
+  <text x="900" y="144" text-anchor="middle" class="box-title">Agent</text>
+  <text x="900" y="159" text-anchor="middle" class="box-text">ReAct + 工具调用 + 联网搜索</text>
+
+  <rect x="1120" y="128" width="380" height="40" rx="6" class="client"/>
+  <text x="1310" y="144" text-anchor="middle" class="box-title">知识库问答</text>
+  <text x="1310" y="159" text-anchor="middle" class="box-text">固定 RAG 管线 + 来源引用</text>
+
+  <line x1="202" y1="168" x2="202" y2="210" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <!-- 2. API 层 -->
+  <rect x="40" y="214" width="1520" height="142" rx="8" class="layer"/>
+  <text x="60" y="240" class="layer-title">② FastAPI 接入层 · api/</text>
+  <g class="api">
+    <rect x="64" y="256" width="188" height="72" rx="6"/>
+    <rect x="270" y="256" width="188" height="72" rx="6"/>
+    <rect x="476" y="256" width="188" height="72" rx="6"/>
+    <rect x="682" y="256" width="188" height="72" rx="6"/>
+    <rect x="888" y="256" width="188" height="72" rx="6"/>
+    <rect x="1094" y="256" width="188" height="72" rx="6"/>
+    <rect x="1300" y="256" width="220" height="72" rx="6"/>
+  </g>
+  <text x="158" y="280" text-anchor="middle" class="box-title">auth</text>
+  <text x="158" y="300" text-anchor="middle" class="box-text">注册 / 登录 / 公钥</text>
+  <text x="364" y="280" text-anchor="middle" class="box-title">conversation</text>
+  <text x="364" y="300" text-anchor="middle" class="box-text">会话 CRUD / Chat SSE</text>
+  <text x="570" y="280" text-anchor="middle" class="box-title">agent</text>
+  <text x="570" y="300" text-anchor="middle" class="box-text">Agent SSE / kb 绑定</text>
+  <text x="776" y="280" text-anchor="middle" class="box-title">knowledge_chat</text>
+  <text x="776" y="300" text-anchor="middle" class="box-text">固定 RAG SSE</text>
+  <text x="982" y="280" text-anchor="middle" class="box-title">knowledge_base</text>
+  <text x="982" y="300" text-anchor="middle" class="box-text">知识库 CRUD / 统计</text>
+  <text x="1188" y="280" text-anchor="middle" class="box-title">document / file</text>
+  <text x="1188" y="300" text-anchor="middle" class="box-text">上传 / 索引 / 重试 / 删除</text>
+  <text x="1410" y="280" text-anchor="middle" class="box-title">generation / sse</text>
+  <text x="1410" y="300" text-anchor="middle" class="box-text">停止生成 / 断连清理</text>
+  <text x="80" y="344" class="tiny">统一能力：JWT 鉴权依赖、Pydantic 校验、ApiResponse、全局异常处理、CORS</text>
+
+  <line x1="780" y1="356" x2="780" y2="394" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 3. 服务编排层 -->
+  <rect x="40" y="398" width="1520" height="184" rx="8" class="layer"/>
+  <text x="60" y="424" class="layer-title">③ 业务编排层 · services/</text>
+  <g class="service">
+    <rect x="64" y="442" width="340" height="54" rx="6"/>
+    <rect x="420" y="442" width="340" height="54" rx="6"/>
+    <rect x="776" y="442" width="340" height="54" rx="6"/>
+    <rect x="1132" y="442" width="388" height="54" rx="6"/>
+    <rect x="64" y="510" width="340" height="54" rx="6"/>
+    <rect x="420" y="510" width="340" height="54" rx="6"/>
+    <rect x="776" y="510" width="340" height="54" rx="6"/>
+    <rect x="1132" y="510" width="388" height="54" rx="6"/>
+  </g>
+  <text x="234" y="464" text-anchor="middle" class="box-title">llm_service</text>
+  <text x="234" y="482" text-anchor="middle" class="box-text">DeepSeek 调用 · 超时 / 重试 / 熔断</text>
+  <text x="590" y="464" text-anchor="middle" class="box-title">agent_service</text>
+  <text x="590" y="482" text-anchor="middle" class="box-text">事件编排 · 取消 / 断连持久化</text>
+  <text x="946" y="464" text-anchor="middle" class="box-title">rag_service</text>
+  <text x="946" y="482" text-anchor="middle" class="box-text">检索 → 上下文 → 流式回答</text>
+  <text x="1326" y="464" text-anchor="middle" class="box-title">generation_manager</text>
+  <text x="1326" y="482" text-anchor="middle" class="box-text">生成句柄 · 取消原因 · 任务清理</text>
+  <text x="234" y="532" text-anchor="middle" class="box-title">document_service</text>
+  <text x="234" y="550" text-anchor="middle" class="box-text">解析 / 分块 / 索引 / 重试</text>
+  <text x="590" y="532" text-anchor="middle" class="box-title">knowledge_service</text>
+  <text x="590" y="550" text-anchor="middle" class="box-text">知识库 / 会话绑定 / 统计</text>
+  <text x="946" y="532" text-anchor="middle" class="box-title">file_service</text>
+  <text x="946" y="550" text-anchor="middle" class="box-text">保存文件 / 消息附件关联</text>
+  <text x="1326" y="532" text-anchor="middle" class="box-title">auth_service</text>
+  <text x="1326" y="550" text-anchor="middle" class="box-text">注册 / 登录 / 密码校验</text>
+
+  <line x1="780" y1="582" x2="780" y2="616" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 4. 核心层 -->
+  <rect x="40" y="620" width="1520" height="222" rx="8" class="layer"/>
+  <text x="60" y="646" class="layer-title">④ 核心能力层 · Agent / RAG / 横切基础设施</text>
+
+  <rect x="62" y="660" width="690" height="160" rx="8" fill="#fffaf5" stroke="#fdba74"/>
+  <text x="78" y="684" class="box-title">Agent Runtime</text>
+  <g class="core">
+    <rect x="78" y="698" width="148" height="46" rx="6"/>
+    <rect x="238" y="698" width="148" height="46" rx="6"/>
+    <rect x="398" y="698" width="148" height="46" rx="6"/>
+    <rect x="558" y="698" width="178" height="46" rx="6"/>
+    <rect x="78" y="758" width="658" height="46" rx="6"/>
+  </g>
+  <text x="152" y="718" text-anchor="middle" class="box-title">runtime.py</text>
+  <text x="152" y="734" text-anchor="middle" class="box-text">ReAct Loop</text>
+  <text x="312" y="718" text-anchor="middle" class="box-title">registry.py</text>
+  <text x="312" y="734" text-anchor="middle" class="box-text">工具注册</text>
+  <text x="472" y="718" text-anchor="middle" class="box-title">executor.py</text>
+  <text x="472" y="734" text-anchor="middle" class="box-text">ToolResult / 上下文注入</text>
+  <text x="647" y="718" text-anchor="middle" class="box-title">tools/</text>
+  <text x="647" y="734" text-anchor="middle" class="box-text">计算 / Excel / 图表</text>
+  <text x="407" y="778" text-anchor="middle" class="box-title">knowledge_search</text>
+  <text x="407" y="794" text-anchor="middle" class="box-text">服务端注入 user_id / kb_id</text>
+  <text x="585" y="778" text-anchor="middle" class="box-title">web_search</text>
+  <text x="585" y="794" text-anchor="middle" class="box-text">Tavily + TTL/LRU 缓存</text>
+
+  <rect x="770" y="660" width="430" height="160" rx="8" fill="#f7fef9" stroke="#86efac"/>
+  <text x="786" y="684" class="box-title">RAG Kernel</text>
+  <g class="service">
+    <rect x="786" y="698" width="190" height="46" rx="6"/>
+    <rect x="990" y="698" width="194" height="46" rx="6"/>
+    <rect x="786" y="758" width="398" height="46" rx="6"/>
+  </g>
+  <text x="881" y="718" text-anchor="middle" class="box-title">loaders / chunker</text>
+  <text x="881" y="734" text-anchor="middle" class="box-text">解析 / 语义分块</text>
+  <text x="1087" y="718" text-anchor="middle" class="box-title">embedding / vector_store</text>
+  <text x="1087" y="734" text-anchor="middle" class="box-text">BGE 512 维 / Milvus-lite</text>
+  <text x="985" y="778" text-anchor="middle" class="box-title">retrieval + prompts</text>
+  <text x="985" y="794" text-anchor="middle" class="box-text">Top-K / 阈值 / metadata 租户隔离</text>
+
+  <rect x="1218" y="660" width="320" height="160" rx="8" fill="#faf8ff" stroke="#c4b5fd"/>
+  <text x="1234" y="684" class="box-title">横切基础设施</text>
+  <g class="transverse">
+    <rect x="1234" y="698" width="138" height="46" rx="6"/>
+    <rect x="1384" y="698" width="138" height="46" rx="6"/>
+    <rect x="1234" y="758" width="138" height="46" rx="6"/>
+    <rect x="1384" y="758" width="138" height="46" rx="6"/>
+  </g>
+  <text x="1303" y="718" text-anchor="middle" class="box-title">async_execution</text>
+  <text x="1303" y="734" text-anchor="middle" class="box-text">索引 / 检索线程池</text>
+  <text x="1453" y="718" text-anchor="middle" class="box-title">circuit_breaker</text>
+  <text x="1453" y="734" text-anchor="middle" class="box-text">LLM 熔断状态机</text>
+  <text x="1303" y="778" text-anchor="middle" class="box-title">sse.py</text>
+  <text x="1303" y="794" text-anchor="middle" class="box-text">断连感知 / aclose</text>
+  <text x="1453" y="778" text-anchor="middle" class="box-title">config / security</text>
+  <text x="1453" y="794" text-anchor="middle" class="box-text">配置 / JWT / RSA</text>
+
+  <line x1="780" y1="842" x2="780" y2="878" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="800" y="866" class="edge-label">Repository / Adapter / 外部 API</text>
+
+  <!-- 5. 数据与外部服务 -->
+  <rect x="40" y="882" width="1520" height="150" rx="8" class="layer"/>
+  <text x="60" y="908" class="layer-title">⑤ 数据与外部服务</text>
+  <g class="data">
+    <rect x="64" y="924" width="226" height="70" rx="6"/>
+    <rect x="310" y="924" width="226" height="70" rx="6"/>
+    <rect x="556" y="924" width="226" height="70" rx="6"/>
+    <rect x="802" y="924" width="226" height="70" rx="6"/>
+  </g>
+  <g class="external">
+    <rect x="1048" y="924" width="226" height="70" rx="6"/>
+    <rect x="1294" y="924" width="226" height="70" rx="6"/>
+  </g>
+  <text x="177" y="949" text-anchor="middle" class="box-title">MySQL 8</text>
+  <text x="177" y="969" text-anchor="middle" class="box-text">用户 / 会话 / 消息 / KB 元数据</text>
+  <text x="423" y="949" text-anchor="middle" class="box-title">Milvus-lite</text>
+  <text x="423" y="969" text-anchor="middle" class="box-text">knowledge_chunks 向量 + metadata</text>
+  <text x="669" y="949" text-anchor="middle" class="box-title">uploads/</text>
+  <text x="669" y="969" text-anchor="middle" class="box-text">用户上传原文件</text>
+  <text x="915" y="949" text-anchor="middle" class="box-title">RSA 私钥文件</text>
+  <text x="915" y="969" text-anchor="middle" class="box-text">Docker secret / 只读挂载</text>
+  <text x="1161" y="949" text-anchor="middle" class="box-title">DeepSeek API</text>
+  <text x="1161" y="969" text-anchor="middle" class="box-text">Chat / Stream / Tools</text>
+  <text x="1407" y="949" text-anchor="middle" class="box-title">Tavily API</text>
+  <text x="1407" y="969" text-anchor="middle" class="box-text">Agent 联网搜索</text>
+
+  <rect x="40" y="1046" width="1520" height="36" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="60" y="1069" class="box-text">核心原则：Router 保持轻量 · Service 负责编排 · Agent/RAG 负责能力 · 同步阻塞任务进入独立线程池 · SSE 断连、超时、取消都必须可清理</text>
+</svg>

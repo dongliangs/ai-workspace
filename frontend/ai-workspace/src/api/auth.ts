@@ -2,7 +2,7 @@
 // 用户注册登录
 
 import { post, get } from '@/utils/request'
-import { rsaEncrypt, setPublicKey, hasPublicKey } from '@/utils/rsa'
+import { rsaEncrypt, setPublicKey } from '@/utils/rsa'
 
 import type { AuthState, AuthUser } from '@/stores/auth'
 
@@ -28,11 +28,16 @@ export function fetchPublicKey(): Promise<void> {
 	return _fetchPromise
 }
 
-interface regissterParams {
+interface RegisterParams {
 	email: string,
 	password: string,
 	confirm_password: string,
 	nickname: string
+}
+
+export interface RegisterResponse {
+	access_token: string
+	token_type?: string
 }
 
 /**
@@ -40,12 +45,12 @@ interface regissterParams {
  * 密码在发送前用 RSA 公钥加密，避免明文密码裸露在网络请求体中。
  * 公钥在加密前通过 fetchPublicKey() 从后端动态获取。
  */
-export async function registerApi<T>(options: regissterParams) {
+export async function registerApi(options: RegisterParams): Promise<RegisterResponse> {
 	// 确保公钥已获取（已获取则立即返回，不重复请求）
 	await fetchPublicKey()
 	const encryptedPassword = await rsaEncrypt(options.password)
 	const encryptedConfirm = await rsaEncrypt(options.confirm_password)
-	return post<T>('/auth/register', {
+	return post<RegisterResponse>('/auth/register', {
 		email: options.email,
 		password: encryptedPassword,
 		confirm_password: encryptedConfirm,
@@ -62,7 +67,10 @@ export async function loginApi(email: string, password: string) {
 	// 确保公钥已获取（已获取则立即返回，不重复请求）
 	await fetchPublicKey()
 	const encryptedPassword = await rsaEncrypt(password)
-	return post<AuthState>('/auth/login', { email, password: encryptedPassword })
+	return post<AuthState>('/auth/login', {
+		email,
+		password: encryptedPassword,
+	})
 }
 
 export function authMe() {

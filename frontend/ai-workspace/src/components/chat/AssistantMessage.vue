@@ -51,6 +51,7 @@
         <AlertCircle class="w-4 h-4 shrink-0" />
         <span class="stream-error-text">{{ message.error }}</span>
         <button
+          v-if="message.errorRetryable !== false"
           type="button"
           class="stream-retry-btn"
           :disabled="loading"

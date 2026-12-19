@@ -3,7 +3,7 @@
 一个基于 Vue 3 + FastAPI 的 AI 智能工作台：
 
 - **普通对话**：DeepSeek 流式聊天，多会话历史
-- **Agent 模式**：自研 ReAct 工具调用循环（计算器 / Excel 分析 / 图表生成 / 知识库检索）
+- **Agent 模式**：自研 ReAct 工具调用循环（计算器 / Excel 分析 / 图表生成 / 知识库检索 / 联网搜索）
 - **知识库问答（V0.3）**：上传 PDF / DOCX / TXT 文档自动构建向量索引（本地 Embedding + Milvus-lite），固定 RAG 管线生成带来源引用的回答；Agent 会话也可绑定知识库按需检索
 
 ## 技术栈
@@ -21,6 +21,7 @@
 | RAG | LangChain v1.x 适配层 | loaders/chunker/embedding/vector_store 薄适配，保留自研 Agent Loop |
 | 向量检索 | bge-small-zh-v1.5 + Milvus-lite | 本地 512 维 Embedding（离线加载）+ 单文件向量库，metadata 租户隔离 |
 | LLM | DeepSeek（OpenAI 兼容协议） | Chat Completions + tool_calls |
+| 联网搜索 | Tavily Search API | 固定搜索服务、超时重试、TTL+LRU 缓存、前端来源卡片 |
 | 认证 | JWT + RSA 加密 + Argon2 哈希 | 前端公钥加密密码，后端私钥解密 |
 
 ## 项目结构
@@ -75,7 +76,8 @@ ai-workSpace/
 │   │       ├── calculator.py
 │   │       ├── analyze_excel.py
 │   │       ├── generate_chart.py
-│   │       └── knowledge_search.py  # 知识库检索（服务端注入 user_id/kb_id）
+│   │       ├── knowledge_search.py  # 知识库检索（服务端注入 user_id/kb_id）
+│   │       └── web_search.py        # Tavily 联网搜索 + TTL/LRU 缓存
 │   ├── knowledge/             # 知识库模块（LangChain v1.x 适配层）
 │   │   ├── loaders.py         # 文档解析：PDF / DOCX / TXT
 │   │   ├── chunker.py         # 语义分块（tiktoken 计量，带 overlap）
@@ -131,6 +133,9 @@ ai-workSpace/
 2. 前端用公钥加密密码 → `POST /api/auth/register` 或 `/login`
 3. 后端私钥解密 → Argon2 哈希校验/存储 → 签发 JWT
 4. 前端 localStorage 持久化 token，请求拦截器自动注入 `Authorization: Bearer`
+
+Agent 的 `web_search` 工具只访问服务端配置的固定搜索接口，不接受 LLM 传入任意 URL。
+搜索结果经过长度限制和安全 URL 过滤后，以来源卡片和 Markdown 链接展示。
 
 > RSA 私钥从固定 PEM 文件加载，不再随进程启动重新生成。开发环境默认读取
 > `backend/secrets/auth_rsa_private_key.pem`，生产环境通过 Docker secret 或只读卷挂载。
@@ -197,6 +202,17 @@ RSA_PRIVATE_KEY_PATH=secrets/auth_rsa_private_key.pem
 # CHUNK_OVERLAP=100
 # RETRIEVAL_TOP_K=5
 # RETRIEVAL_SCORE_THRESHOLD=0.3
+
+# Agent 联网搜索（Tavily）
+WEB_SEARCH_PROVIDER=tavily
+WEB_SEARCH_API_KEY=tvly-xxx
+WEB_SEARCH_BASE_URL=https://api.tavily.com/search
+WEB_SEARCH_TIMEOUT_SECONDS=10
+WEB_SEARCH_MAX_RESULTS=5
+WEB_SEARCH_MAX_RETRIES=1
+WEB_SEARCH_RETRY_BASE_DELAY_SECONDS=0.5
+WEB_SEARCH_CACHE_TTL_SECONDS=600
+WEB_SEARCH_CACHE_MAX_ENTRIES=256
 ```
 
 > Embedding 模型 `bge-small-zh-v1.5`（约 95MB）首次使用时从 hf-mirror.com 下载并缓存到

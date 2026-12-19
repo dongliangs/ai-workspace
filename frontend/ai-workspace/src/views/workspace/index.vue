@@ -305,6 +305,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'WorkspaceView' })
+
 import { ref, computed, onMounted, type CSSProperties, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -314,14 +316,7 @@ import {
   FileBarChart,
   Lightbulb,
   Bot,
-  FileText,
-  LayoutTemplate,
-  ClipboardList,
-  Megaphone,
-  FileType,
-  Database,
 } from 'lucide-vue-next'
-import { ElMessage } from 'element-plus'
 import { useChatStore } from '@/stores/chat'
 
 const router = useRouter()
@@ -381,13 +376,6 @@ const quickStart: QuickItem[] = [
     },
   },
 ]
-
-interface ListItem {
-  title: string
-  meta: string
-  icon: Component
-  iconStyle: CSSProperties
-}
 
 /** 最近会话的图标样式 */
 const recentIconStyle: CSSProperties = {
@@ -459,18 +447,14 @@ async function onPrompt() {
   const text = prompt.value.trim()
   if (!text) return
 
-  // 截取前 30 个字符作为会话标题
-  const title = text.slice(0, 30)
   prompt.value = ''
-
-  try {
-    await chatStore.createSession(title)
-    // 把完整输入存入 store，chat 页面 onMounted 后消费它自动发送首条消息
-    chatStore.pendingPrompt = text
-    router.push('/chat')
-  } catch {
-    // createSession 失败时 request 拦截器已弹错，这里不重复提示
-  }
+  // TTFT 优化：工作台不再先调 createSession 等一次 RTT，而是直接进入 Chat，
+  // 由首条消息的一体化接口（POST /conversations/messages）在服务端建会话并发送。
+  // 先清空当前会话，确保这次输入进入的是新对话而不是上一个会话。
+  chatStore.selectSession(null)
+  // 把完整输入存入 store，chat 页面 onMounted 后消费它自动发送首条消息
+  chatStore.pendingPrompt = text
+  router.push('/chat')
 }
 
 function onQuickClick(item: QuickItem) {
@@ -498,10 +482,6 @@ function onOpenSession(id: number) {
   chatStore.selectSession(id)
   const targetPath = session?.type === 'agent' ? '/agent' : '/chat'
   router.push(targetPath)
-}
-
-function onItemClick(item: ListItem) {
-  ElMessage.info(`打开：${item.title}`)
 }
 
 function onViewAll(name: string) {

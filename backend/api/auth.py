@@ -195,14 +195,12 @@ async def login(
     # 4. 生成 JWT
     # =========================
 
-    # 邮箱和密码验证成功。
-    #
     # 创建属于这个用户的 JWT。
     access_token = create_access_token(user.id)
 
 
     # =========================
-    # 5. 返回 Token
+    # 5. 返回 Token 和用户信息
     # =========================
 
     return ApiResponse(

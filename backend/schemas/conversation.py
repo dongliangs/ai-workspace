@@ -38,6 +38,19 @@ class MessageCreate(BaseModel):
     # 携带的文件 id 列表（可选），三种会话类型都可携带
     file_ids: list[int] | None = None
 
+
+class AutoMessageCreate(MessageCreate):
+    """首条消息“创建会话 + 发送”一体化请求体（TTFT 优化）。
+
+    不传 conversation_id 时，后端会在同一个请求内先创建 chat 会话再写入消息，
+    省去前端“先 POST /conversations/create，再 POST 消息”的一次网络 RTT。
+    """
+
+    # 已有会话 id；为空表示新建会话
+    conversation_id: int | None = None
+    # 新会话标题；为空时后端截取 content 前 30 个字符
+    title: str | None = None
+
 class MessageFile(BaseModel):
     """消息关联的附件文件信息（前端历史消息附件展示用）"""
 

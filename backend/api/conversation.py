@@ -17,8 +17,10 @@ from schemas.conversation import (
     ConversationResponse,
     PageResponse,
     MessageCreate,
+    AutoMessageCreate,
     MessageResponse,
 )
+from core.config import settings
 from services.llm_service import chat_with_llm_stream
 from services.file_service import associate_files_with_message
 from services.generation_manager import (
@@ -299,6 +301,8 @@ async def _stream_assistant_message(
             "type": "start",
             "generation_id": generation.generation_id,
             "conversation_id": conversation_id,
+            # 模型名随首帧下发，前端 TTFT 上报按“模式 + 模型”分维度统计。
+            "model": settings.deepseek_model,
         })
 
         cancelled = False
@@ -446,39 +450,22 @@ async def _stream_assistant_message(
         remove_generation(generation)
 
 
-@router.post(
-    "/{conversation_id}/messages",
-)
-async def create_message(
-    conversation_id:int,
-    message_data:MessageCreate,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    向指定会话发送消息，以 SSE 流式返回 AI 回复。
-    流程：
-    1.验证conversation是否属于当前用户
-    2.查询历史消息
-    3.保存用户消息、更新会话时间
-    4.流式调用LLM（SSE）
-    5.流结束后保存完整AI消息
-    """
-    result= await db.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id,
-            Conversation.user_id == current_user.id,
-        )
-    )
-    conversation = result.scalar_one_or_none()
+async def _start_chat_stream(
+    conversation: Conversation,
+    message_data: MessageCreate,
+    current_user: User,
+    db: AsyncSession,
+) -> GenerationStreamingResponse:
+    """普通 Chat 的公共发送逻辑：查历史 → 组装 prompt → 存用户消息 → 返回 SSE。
 
-    if conversation is None:
-        raise HTTPException(
-            status_code= status.HTTP_404_NOT_FOUND,
-            detail="会话不存在"
-        )
+    抽出该函数供两个入口复用：
+    - POST /conversations/{id}/messages：向已有会话发送；
+    - POST /conversations/messages：首条消息一体化接口，必要时先创建会话。
+    """
+    conversation_id = conversation.id
+
     # 2.查询历史消息
-    result= await db.execute(
+    result = await db.execute(
         select(Message)
         .where(
             Message.conversation_id == conversation_id
@@ -533,3 +520,78 @@ async def create_message(
         _stream_assistant_message(conversation_id, llm_messages, generation),
         generation=generation,
     )
+
+
+@router.post(
+    "/{conversation_id}/messages",
+)
+async def create_message(
+    conversation_id:int,
+    message_data:MessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    向指定会话发送消息，以 SSE 流式返回 AI 回复。
+    流程：
+    1.验证conversation是否属于当前用户
+    2.查询历史消息
+    3.保存用户消息、更新会话时间
+    4.流式调用LLM（SSE）
+    5.流结束后保存完整AI消息
+    """
+    result= await db.execute(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id,
+        )
+    )
+    conversation = result.scalar_one_or_none()
+
+    if conversation is None:
+        raise HTTPException(
+            status_code= status.HTTP_404_NOT_FOUND,
+            detail="会话不存在"
+        )
+
+    return await _start_chat_stream(conversation, message_data, current_user, db)
+
+
+@router.post("/messages")
+async def create_message_auto(
+    message_data: AutoMessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """首条消息一体化发送：创建会话与发送消息合并为一次 HTTP 请求。
+
+    TTFT 优化：新建会话时前端不再需要先等待 POST /conversations/create
+    返回 id，再发起第二条流式请求，直接省掉一次网络往返。
+    响应首帧 start 事件会回传 conversation_id，前端据此把会话补进列表。
+    """
+    if message_data.conversation_id is not None:
+        result = await db.execute(
+            select(Conversation).where(
+                Conversation.id == message_data.conversation_id,
+                Conversation.user_id == current_user.id,
+            )
+        )
+        conversation = result.scalar_one_or_none()
+        if conversation is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="会话不存在",
+            )
+    else:
+        # 与前端原策略一致：标题取消息前 30 个字符
+        title = (message_data.title or message_data.content).strip()[:30] or "新对话"
+        conversation = Conversation(
+            user_id=current_user.id,
+            title=title,
+            type=ConversationType.CHAT,
+        )
+        db.add(conversation)
+        await db.commit()
+        await db.refresh(conversation)
+
+    return await _start_chat_stream(conversation, message_data, current_user, db)

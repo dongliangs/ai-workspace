@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.prompts import SYSTEM_PROMPT
 from agent.runtime import AgentContext, AgentRuntime
+from core.config import settings
 from db.session import AsyncSessionLocal
 from models.conversation import Conversation
 from models.message import Message, MessageRole
@@ -89,6 +90,8 @@ async def stream_agent_response(
                         **event,
                         "generation_id": generation.generation_id,
                         "conversation_id": conversation_id,
+                        # 模型名随首帧下发，供前端 TTFT 按模型分维度上报
+                        "model": settings.deepseek_model,
                     }
 
                 if event["type"] == "text":
