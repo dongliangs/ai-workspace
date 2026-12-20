@@ -97,7 +97,6 @@ async def _start_agent_stream(
     db.add(user_message)
     conversation.updated_at = datetime.utcnow()
     await db.commit()
-    await db.refresh(user_message)
 
     # 3.1 关联文件（如果消息携带了 file_ids）
     attached_files = []
@@ -143,7 +142,7 @@ async def _start_agent_stream(
     # 添加当前用户消息
     context.add_user_message(message_data.content)
 
-    generation = create_generation(current_user.id, conversation_id)
+    generation = create_generation(current_user.id, conversation_id, mode="agent")
 
     # 5. 流式返回 Agent 执行事件
     return GenerationStreamingResponse(
@@ -233,7 +232,6 @@ async def create_agent_message_auto(
             type=ConversationType.AGENT,
         )
         db.add(conversation)
-        await db.commit()
-        await db.refresh(conversation)
+        await db.flush()
 
     return await _start_agent_stream(conversation, message_data, current_user, db)

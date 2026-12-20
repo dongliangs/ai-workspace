@@ -24,6 +24,8 @@ class Settings(BaseSettings):
 
     deepseek_api_key: str
     deepseek_model: str = "deepseek-flash"
+    # 只对官方 Flash 生效。关闭此开关可恢复原模型默认推理和 Responses 路径。
+    deepseek_fast_reply: bool = True
     deepseek_base_url: str = "https://api.deepseek.com"
 
     # ---- LLM 调用可靠性配置 ----

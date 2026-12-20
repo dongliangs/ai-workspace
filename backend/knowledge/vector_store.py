@@ -144,6 +144,21 @@ def similarity_search(
     return output
 
 
+def read_chunk_page(user_id: int, kb_id: int, document_id: int, start: int, count: int):
+    """按当前用户和文档读取原始分块，不经相似度筛选。"""
+    rows = _get_pymilvus_client().query(
+        collection_name=settings.milvus_collection_name,
+        filter=(f"user_id == {user_id} and kb_id == {kb_id} and document_id == {document_id} "
+                f"and chunk_index >= {start} and chunk_index < {start + count}"),
+        output_fields=["chunk_index", "text"],
+        limit=count,
+    )
+    return sorted(
+        ({"index": int(row["chunk_index"]), "text": row["text"]} for row in rows),
+        key=lambda chunk: chunk["index"],
+    )
+
+
 def delete_by_document(document_id: int) -> None:
     """删除指定文档的所有向量（pymilvus expr 删除）。"""
     _get_pymilvus_client().delete(

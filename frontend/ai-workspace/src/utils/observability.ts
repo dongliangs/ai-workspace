@@ -1,5 +1,6 @@
 import type { App, ComponentPublicInstance } from 'vue'
 import type { Router } from 'vue-router'
+import { sendTelemetry } from './telemetryTransport'
 
 export type TelemetryLevel = 'info' | 'warn' | 'error'
 
@@ -118,28 +119,7 @@ function underRateLimit(): boolean {
 
 function send(payload: TelemetryEventPayload) {
   if (typeof window === 'undefined' || !underRateLimit()) return
-  const body = JSON.stringify(payload)
-
-  try {
-    if (typeof navigator.sendBeacon === 'function') {
-      const sent = navigator.sendBeacon(
-        EVENT_URL,
-        new Blob([body], { type: 'application/json' }),
-      )
-      if (sent) return
-    }
-  } catch {
-    // sendBeacon 不可用时降级为 keepalive fetch。
-  }
-
-  void fetch(EVENT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-    keepalive: true,
-  }).catch(() => {
-    // 观测失败不能反向影响业务。
-  })
+  sendTelemetry(EVENT_URL, payload)
 }
 
 export function trackEvent(

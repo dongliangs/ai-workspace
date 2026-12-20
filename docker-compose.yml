@@ -54,6 +54,7 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      DEEPSEEK_FAST_REPLY: ${DEEPSEEK_FAST_REPLY:-true}
       # Agent 联网搜索（未配置 Key 时工具会安全失败）
       WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-tavily}
       WEB_SEARCH_API_KEY: ${WEB_SEARCH_API_KEY:-}

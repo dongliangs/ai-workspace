@@ -35,6 +35,7 @@ from agent.prompts import SYSTEM_PROMPT
 from agent.registry import ToolRegistry, registry
 from agent.schema import ToolResult
 from services.llm_service import chat_with_tools_stream
+from services.run_metrics import current_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,8 @@ class AgentRuntime:
 
         # 获取传给 LLM 的工具 Schema
         tool_defs = self.registry.get_definitions(tool_names)
-        has_tools = len(tool_defs) > 0
+        allowed = {item["function"]["name"] for item in tool_defs}
+        metrics = current_metrics.get()
 
         for iteration in range(MAX_ITERATIONS):
             logger.info("ReAct 第 %d 轮 (Thought)", iteration + 1)
@@ -226,7 +228,17 @@ class AgentRuntime:
                 try:
                     arguments = json.loads(tc["arguments"]) if tc["arguments"] else {}
                 except (json.JSONDecodeError, TypeError):
-                    arguments = {}
+                    arguments = None
+
+                if tool_name not in allowed or not isinstance(arguments, dict):
+                    if metrics:
+                        metrics.violations += 1
+                    reason = "工具不在本轮允许范围" if tool_name not in allowed else "参数必须为 JSON 对象"
+                    failure = ToolResult.failure(tool_name, reason)
+                    yield {"type": "tool_start", "tool": tool_name, "arguments": {}}
+                    yield {"type": "tool_result", "tool": tool_name, "status": "error", "result": reason}
+                    context.add_tool_result(tc["id"], failure.to_content())
+                    continue
 
                 # Action: 通知前端工具开始执行
                 yield {
@@ -259,6 +271,8 @@ class AgentRuntime:
 
         # 超过最大迭代次数
         logger.warning("Agent 达到最大循环次数 %d", MAX_ITERATIONS)
+        if metrics:
+            metrics.limit_hit = True
         yield {
             "type": "text",
             "content": "Agent 已达到最大执行轮次限制，请尝试简化任务。",

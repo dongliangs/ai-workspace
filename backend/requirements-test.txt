@@ -1,0 +1,4 @@
+-r requirements.txt
+aiosqlite==0.22.1
+pytest
+pytest-asyncio

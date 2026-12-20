@@ -13,6 +13,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.schema import ToolDefinition
 
 
+@pytest.fixture
+async def evaluation_db(tmp_path, monkeypatch):
+    """Each test uses its own on-disk database, including background SSE producers."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from services import evaluation_store
+
+    url = "sqlite+aiosqlite:///" + (tmp_path / "evaluation.sqlite3").as_posix()
+    engine = None
+
+    async def reopen():
+        nonlocal engine
+        if engine is not None:
+            await engine.dispose()
+        engine = create_async_engine(url)
+        async with engine.begin() as connection:
+            await connection.run_sync(evaluation_store.Record.__table__.create, checkfirst=True)
+        monkeypatch.setattr(evaluation_store, "AsyncSessionLocal",
+                            async_sessionmaker(engine, expire_on_commit=False))
+
+    await reopen()
+    try:
+        yield reopen
+    finally:
+        await engine.dispose()
+
+
 # ── Mock LLM 响应构造器 ──────────────────────────────────────────────
 
 class MockFunction:

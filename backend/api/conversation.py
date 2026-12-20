@@ -591,7 +591,6 @@ async def create_message_auto(
             type=ConversationType.CHAT,
         )
         db.add(conversation)
-        await db.commit()
-        await db.refresh(conversation)
+        await db.flush()
 
     return await _start_chat_stream(conversation, message_data, current_user, db)

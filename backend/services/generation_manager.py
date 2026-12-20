@@ -6,6 +6,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import AsyncIterable, AsyncIterator
+from services.run_metrics import RunMetrics, current_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ class GenerationHandle:
     generation_id: str
     user_id: int
     conversation_id: int
+    mode: str = "chat"
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # 取消原因用于区分用户主动停止、SSE 客户端断连和上游生成异常。
@@ -82,13 +84,14 @@ def _notify_changed(handle: GenerationHandle) -> None:
     previous.set()
 
 
-def create_generation(user_id: int, conversation_id: int) -> GenerationHandle:
+def create_generation(user_id: int, conversation_id: int, *, mode: str = "chat") -> GenerationHandle:
     """注册一次新的生成任务，并生成不可预测的外部生成 ID。"""
     _prune_generations()
     handle = GenerationHandle(
         generation_id=uuid.uuid4().hex,
         user_id=user_id,
         conversation_id=conversation_id,
+        mode=mode,
     )
     _active_generations[handle.generation_id] = handle
     _generation_snapshots[handle.generation_id] = handle
@@ -200,6 +203,9 @@ def _record_event(handle: GenerationHandle, frame: bytes) -> None:
         return
 
     event_type = payload.get("type")
+    metrics = current_metrics.get()
+    if metrics is not None:
+        metrics.event(payload)
     if event_type in {"delta", "text"} and isinstance(payload.get("content"), str):
         handle.content_parts.append(payload["content"])
     elif event_type == "tool_result":
@@ -238,6 +244,8 @@ def start_generation_pump(
         return handle.pump_task
 
     async def pump() -> None:
+        metrics = RunMetrics(handle.mode)
+        token = current_metrics.set(metrics)
         try:
             async for frame in source:
                 _record_event(handle, frame)
@@ -257,10 +265,16 @@ def start_generation_pump(
             if not handle.finished:
                 handle.status = "cancelled" if handle.cancel_reason else "error"
             handle.finished = True
-            handle.source_finished = True
             handle.updated_at = datetime.now(timezone.utc)
-            _notify_changed(handle)
-            _prune_generations()
+            current_metrics.reset(token)
+            try:
+                await asyncio.wait_for(metrics.finish(handle), timeout=3)
+            except Exception:
+                logger.exception("生成指标写入失败")
+            finally:
+                handle.source_finished = True
+                _notify_changed(handle)
+                _prune_generations()
 
     handle.source_started = True
     handle.pump_task = asyncio.create_task(

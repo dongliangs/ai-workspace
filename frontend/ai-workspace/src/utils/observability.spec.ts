@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTtftTracker } from './telemetry'
 import {
   sanitizeTelemetryProperties,
   trackError,
@@ -9,8 +10,23 @@ describe('observability', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     localStorage.clear()
+    localStorage.setItem('aws_auth_state', 'test-token')
     sessionStorage.clear()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+  })
+
+  it('sends timings and events under the signed-in account only', () => {
+    const tracker = createTtftTracker({ mode: 'chat', isNewConversation: true, isKnowledgeBound: false })
+    tracker.finish({ generationId: 'example' })
+    trackEvent('message_send')
+    localStorage.clear()
+    trackEvent('signed_out')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const [, options] of vi.mocked(fetch).mock.calls) {
+      expect(options?.headers).toMatchObject({ Authorization: 'Bearer test-token' })
+      expect(options?.body).not.toContain('test-token')
+      expect(options?.keepalive).toBe(true)
+    }
   })
 
   it('removes raw content and credentials from telemetry properties', () => {

@@ -1,4 +1,4 @@
-import { nextTick, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import type { Ref } from 'vue'
 import {
   resumeAgentMessageStream,
@@ -330,8 +330,8 @@ export function useStreamReply(opts: {
       }
       if (mode === 'knowledge') placeholder.retrieving = true
     } else {
-      // 预占位一条 assistant 消息
-      placeholder = {
+      // 流回调和消息列表必须共用 Vue 代理，写原始对象不会触发增量渲染。
+      placeholder = reactive<ChatMessage>({
         id: uid(),
         role: 'assistant',
         content: '',
@@ -342,7 +342,7 @@ export function useStreamReply(opts: {
         ...(mode === 'agent' ? { steps: [], tools: [] } : {}),
         // 知识库问答：进入检索阶段
         ...(mode === 'knowledge' ? { retrieving: true } : {}),
-      }
+      })
       messages.value.push(placeholder)
     }
     scrollToBottom()
@@ -367,6 +367,7 @@ export function useStreamReply(opts: {
      */
     const tracker = createTtftTracker({
       mode,
+      is_resume: Boolean(resumeGenerationId),
       isNewConversation: conversationId == null && !resumeGenerationId,
       isKnowledgeBound: mode === 'knowledge' || Boolean(isKnowledgeBound?.() ?? agentKnowledgeBaseId?.()),
     })
@@ -586,6 +587,7 @@ export function useStreamReply(opts: {
     } = {},
   ) {
     tracker.finish({
+      generationId: request.generationId,
       errorCode: options.errorCode,
       userStopped: options.userStopped,
     })
@@ -707,7 +709,7 @@ export function useStreamReply(opts: {
       (text) => {
         if (!isRequestOwner(request)) return
         request.message.content += text
-        if (!renderScheduled) {
+        if (!renderScheduled && text.trim()) {
           renderScheduled = true
           // nextTick 在 Vue 完成 DOM patch 后执行，作为首次渲染完成的代理指标
           nextTick(() => {
@@ -756,7 +758,7 @@ export function useStreamReply(opts: {
         tracker.markFirstEvent()
         if (chunk.content) {
           // 记录首个非空正文到达（尚未渲染），用于拆分 Network/Render TTFT
-          tracker.markFirstText()
+          if (chunk.content.trim()) tracker.markFirstText()
           batcher.append(chunk.content)
         }
       }
@@ -811,7 +813,7 @@ export function useStreamReply(opts: {
       (text) => {
         if (!isRequestOwner(request)) return
         request.message.content += text
-        if (!renderScheduled) {
+        if (!renderScheduled && text.trim()) {
           renderScheduled = true
           nextTick(() => {
             if (isRequestOwner(request)) tracker.markFirstRender()
@@ -872,7 +874,7 @@ export function useStreamReply(opts: {
 
           case 'text':
             // 文本增量进入缓冲区，由 rAF 回调统一追加，减少 Markdown 重渲染次数
-            if (evt.content) tracker.markFirstText()
+            if (evt.content.trim()) tracker.markFirstText()
             batcher.append(evt.content)
             break
 
@@ -1016,7 +1018,7 @@ export function useStreamReply(opts: {
       (text) => {
         if (!isRequestOwner(request)) return
         request.message.content += text
-        if (!renderScheduled) {
+        if (!renderScheduled && text.trim()) {
           renderScheduled = true
           nextTick(() => {
             if (isRequestOwner(request)) tracker.markFirstRender()
@@ -1090,7 +1092,7 @@ export function useStreamReply(opts: {
           case 'text':
             // 首个增量到达，结束检索态；文本进入 rAF 缓冲合并渲染
             msg.retrieving = false
-            if (evt.content) tracker.markFirstText()
+            if (evt.content.trim()) tracker.markFirstText()
             batcher.append(evt.content)
             break
 

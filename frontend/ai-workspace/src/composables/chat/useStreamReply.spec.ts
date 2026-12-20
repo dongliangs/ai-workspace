@@ -1,4 +1,4 @@
-import { nextTick, ref } from 'vue'
+import { createApp, h, nextTick, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '@/components/chat/types'
 
@@ -150,6 +150,37 @@ describe('useStreamReply', () => {
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
   })
 
+  it.each(['chat', 'agent', 'knowledge'] as const)('renders %s while the stream is still open', async (mode) => {
+    const messages = createMessages()
+    const { reply } = createReply(messages, mode, { knowledgeBaseId: () => 1 })
+    const first = createDeferred()
+    const release = createDeferred()
+    const send = { chat: mocks.sendMessageStream, agent: mocks.sendAgentMessageStream,
+      knowledge: mocks.sendKnowledgeMessageStream }[mode]
+    send.mockImplementationOnce(async function* () {
+      await nextTick()
+      yield { type: 'text', content: '首段' }
+      first.resolve()
+      await release.promise
+      yield { type: 'text', content: '尾段' }
+    })
+    const el = document.createElement('div')
+    const app = createApp(() => h('div', messages.value[0]?.content))
+    app.mount(el)
+    const running = reply.runReply(null, 'test')
+    try {
+      await first.promise
+      await nextTick()
+      expect(reply.loading.value).toBe(true)
+      expect(el.textContent).toBe('首段')
+    } finally {
+      release.resolve()
+      await running
+      app.unmount()
+    }
+    expect(messages.value[0]?.content).toBe('首段尾段')
+  })
+
   it('streams chat text, records render timing and completes once', async () => {
     mocks.sendMessageStream.mockImplementation(async function* () {
       yield { content: '你' }
@@ -192,7 +223,7 @@ describe('useStreamReply', () => {
       pending: false,
       error: '网络中断',
     })
-    expect(mocks.tracker.finish).toHaveBeenCalledWith({ errorCode: 'stream' })
+    expect(mocks.tracker.finish).toHaveBeenCalledWith({ errorCode: 'stream', generationId: null })
     expect(mocks.trackEvent).toHaveBeenCalledWith(
       'stream_error',
       expect.objectContaining({ error_code: 'stream' }),
@@ -226,6 +257,7 @@ describe('useStreamReply', () => {
     })
     expect(messages.value[0]?.error).toBeUndefined()
     expect(mocks.tracker.finish).toHaveBeenCalledWith({
+      generationId: 'gen-stop',
       errorCode: 'aborted',
       userStopped: true,
     })

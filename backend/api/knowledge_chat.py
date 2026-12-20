@@ -79,7 +79,7 @@ async def knowledge_chat(
     )
     await db.commit()
 
-    generation = create_generation(current_user.id, conversation_id)
+    generation = create_generation(current_user.id, conversation_id, mode="knowledge")
 
     # 4. SSE 流式返回
     return GenerationStreamingResponse(

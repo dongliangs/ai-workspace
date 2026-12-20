@@ -1,24 +1,20 @@
 """前端性能、业务事件与异常监控 API。"""
 import math
-import logging
-from collections import Counter, deque
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from core.security import get_current_user
 from models.user import User
 from schemas.common import ApiResponse
-
-logger = logging.getLogger(__name__)
+from core.config import settings
+from services.quality import Review, evaluate
+from services import evaluation_store
 
 router = APIRouter(prefix="/telemetry", tags=["telemetry"])
-
-# 单进程内存聚合。生产环境多 worker 时应替换为 Prometheus/日志平台/时序库。
-_TTFT_RECORDS: deque[dict[str, Any]] = deque(maxlen=5000)
-_EVENT_RECORDS: deque[dict[str, Any]] = deque(maxlen=10000)
 
 
 class TtftReport(BaseModel):
@@ -28,9 +24,9 @@ class TtftReport(BaseModel):
     extra="allow" 让前端可以先行增加新字段而不会被 422 拒绝。
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
 
-    trace_id: str
+    trace_id: str = Field(min_length=1, max_length=128)
     mode: str  # chat | agent | knowledge
     is_new_conversation: bool = False
     is_knowledge_bound: bool = False
@@ -52,7 +48,7 @@ class EventReport(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    event_id: str
+    event_id: str = Field(min_length=1, max_length=128)
     event: str
     level: Literal["info", "warn", "error"] = "info"
     occurred_at: datetime
@@ -65,25 +61,28 @@ class EventReport(BaseModel):
 
 
 @router.post("/ttft", response_model=ApiResponse[None])
-async def report_ttft(data: TtftReport):
-    """接收一条 TTFT 指标。
-
-    使用 sendBeacon / keepalive fetch 上报，接口保持同步快速返回：
-    指标写入日志即成功，不参与任何事务，失败也不应影响对话主流程。
-    """
-    payload = data.model_dump(mode="json", exclude_none=True)
-    _TTFT_RECORDS.append(payload)
-    logger.info("ttft_report %s", data.model_dump_json(exclude_none=True))
+async def report_ttft(data: TtftReport, user: User = Depends(get_current_user)):
+    when = _parse_timestamp(getattr(data, "request_start_at", None))
+    if when is not None and not getattr(data, "is_resume", False):
+        fields = {"mode", "model", "generation_id", "is_new_conversation", "is_knowledge_bound",
+                  "ttft_ms", "network_ttft_ms", "render_ttft_ms", "headers_ms", "after_headers_ms",
+                  "total_duration_ms", "chunk_count", "error_code", "user_stopped"}
+        await evaluation_store.append(user.id, "ttft", data.trace_id, when,
+                                      data.model_dump(mode="json", include=fields, exclude_none=True))
     return ApiResponse(code=0, data=None, message="ok")
 
 
 @router.post("/events", response_model=ApiResponse[None])
-async def report_event(data: EventReport):
-    """接收页面、流式状态、工具、上传和前端异常事件。"""
-    payload = data.model_dump(mode="json", exclude_none=True)
-    _EVENT_RECORDS.append(payload)
-    log = logger.error if data.level == "error" else logger.info
-    log("telemetry_event %s", data.model_dump_json(exclude_none=True))
+async def report_event(data: EventReport, user: User = Depends(get_current_user)):
+    when = data.occurred_at
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    await evaluation_store.append(user.id, "event", data.event_id, when, {
+        "event": data.event[:128], "level": data.level, "occurred_at": when.isoformat(),
+        "route": data.route.split("?")[0][:256],
+        "properties": {key: value[:500] for key in ("source", "error_message")
+                       if isinstance(value := data.properties.get(key), str)},
+    })
     return ApiResponse(code=0, data=None, message="ok")
 
 
@@ -127,17 +126,6 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return None
 
 
-def _within_window(value: datetime, cutoff: datetime) -> bool:
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value >= cutoff
-
-
-def _is_within_window(row: dict[str, Any], field: str, cutoff: datetime) -> bool:
-    timestamp = _parse_timestamp(row.get(field))
-    return timestamp is not None and _within_window(timestamp, cutoff)
-
-
 def _finite_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -151,25 +139,19 @@ def _finite_float(value: Any) -> float | None:
 @router.get("/summary", response_model=ApiResponse[dict[str, Any]])
 async def get_telemetry_summary(
     window_minutes: int = Query(default=1440, ge=5, le=10080),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
-    """返回当前进程内的 TTFT 分位、业务事件和最近异常。"""
+    """按已登录用户和时间窗口读取持久化评测数据。"""
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
-    ttft_rows = [
-        row
-        for row in _TTFT_RECORDS
-        if _is_within_window(row, "request_start_at", cutoff)
-    ]
-    event_rows = [
-        row
-        for row in _EVENT_RECORDS
-        if _is_within_window(row, "occurred_at", cutoff)
-    ]
+    records = await evaluation_store.read_window(user.id, cutoff)
+    ttft_rows, event_rows, own = records["ttft"], records["event"], records["run"]
 
-    def values(field: str) -> list[float]:
+    def values(field: str, rows=ttft_rows) -> list[float]:
         result = []
-        for row in ttft_rows:
-            if (value := _finite_float(row.get(field))) is not None:
+        for row in rows:
+            if row.get("error_code") or row.get("user_stopped"):
+                continue
+            if (value := _finite_float(row.get(field))) is not None and value >= 0:
                 result.append(value)
         return result
 
@@ -189,14 +171,15 @@ async def get_telemetry_summary(
     by_mode = []
     for mode in sorted({str(row.get("mode", "unknown")) for row in ttft_rows}):
         rows = [row for row in ttft_rows if row.get("mode") == mode]
-        mode_values = []
-        for row in rows:
-            if (value := _finite_float(row.get("ttft_ms"))) is not None:
-                mode_values.append(value)
+        mode_values = values("ttft_ms", rows)
         by_mode.append(
             {
                 "mode": mode,
                 **_stats(mode_values),
+                "headers": _stats(values("headers_ms", rows)),
+                "after_headers": _stats(values("after_headers_ms", rows)),
+                "render": _stats(values("render_ttft_ms", rows)),
+                "duration": _stats(values("total_duration_ms", rows)),
                 "errors": sum(
                     1
                     for row in rows
@@ -225,9 +208,32 @@ async def get_telemetry_summary(
         if row.get("level") == "error"
     ][:20]
 
+    stages = []
+    for mode in ("chat", "knowledge", "agent"):
+        group = [r for r in own if r["mode"] == mode]
+        finished = [r for r in group if r["status"] == "completed"]
+        inp, out = values("input_tokens", group), values("output_tokens", group)
+        stages.append({
+            "mode": mode, "count": len(group),
+            "retrieval": _stats(values("retrieval_ms", finished)),
+            "first_output": _stats(values("model_first_ms", finished)),
+            "first_text": _stats(values("first_text_ms", finished)),
+            "tool": _stats(values("tool_ms", [r for r in finished if r["tools"]])),
+            "single_frame": sum(r["text_frames"] == 1 for r in finished),
+            "violations": sum(r["violations"] for r in group),
+            "calls": sum(r["calls"] for r in group),
+            "reported_calls": sum(r["reported_calls"] for r in group),
+            "input_tokens": sum(inp) if inp else None,
+            "output_tokens": sum(out) if out else None,
+        })
     return ApiResponse(
         code=0,
         data={
+            "quality": evaluate(own, settings.retrieval_top_k),
+            "stages": stages,
+            "samples": [r
+                        for r in reversed(own) if r["mode"] in {"agent", "knowledge"}
+                        and r["status"] != "cancelled"][:50],
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "window_minutes": window_minutes,
             "total_requests": total,
@@ -247,3 +253,13 @@ async def get_telemetry_summary(
         },
         message="ok",
     )
+
+
+@router.post("/samples/{generation_id}/review", response_model=ApiResponse[None])
+async def review_sample(generation_id: str, data: Review, user: User = Depends(get_current_user)):
+    try:
+        if not await evaluation_store.save_review(user.id, generation_id, data):
+            raise HTTPException(404, "样本不存在或已经过期")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return ApiResponse(code=0, data=None, message="已更新标注")

@@ -22,6 +22,7 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 
 from core.circuit_breaker import CircuitBreaker, CircuitPermit
 from core.config import settings
+from services.run_metrics import current_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +277,9 @@ async def _stream_with_resilience(
         for attempt in range(max_attempts):
             stream: Any | None = None
             try:
+                metrics = current_metrics.get()
+                if metrics:
+                    metrics.start_call(attempt)
                 stream = await _wait_for_request(
                     request_factory(),
                     operation=operation,
@@ -307,7 +311,11 @@ async def _stream_with_resilience(
                             f"{per_chunk_timeout:.1f} 秒未收到新数据"
                         ) from exc
 
+                    if metrics:
+                        metrics.observe_usage(chunk)
                     for event in parse_chunk(chunk):
+                        if metrics:
+                            metrics.first_output()
                         emitted_any_event = True
                         yield event
 
@@ -381,6 +389,17 @@ def _parse_responses_text_chunk(chunk: Any) -> list[dict[str, Any]]:
     return [{"type": "text", "content": delta}]
 
 
+def official_deepseek() -> bool:
+    return settings.deepseek_base_url.rstrip("/") in {
+        "https://api.deepseek.com", "https://api.deepseek.com/v1",
+    }
+
+
+def fast_reply_enabled() -> bool:
+    return (official_deepseek() and settings.deepseek_fast_reply
+            and settings.deepseek_model in {"deepseek-flash", "deepseek-v4-flash"})
+
+
 async def chat_with_tools_stream(
     messages: list[dict],
     tools: list[dict],
@@ -392,6 +411,11 @@ async def chat_with_tools_stream(
         - {"type": "text", "content": "..."} 文本增量；
         - {"type": "tool_call_delta", ...} 工具调用增量碎片。
     """
+    options = {}
+    if official_deepseek():
+        options["stream_options"] = {"include_usage": True}
+    if fast_reply_enabled():
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
     async for event in _stream_with_resilience(
         operation="chat_with_tools_stream",
         request_factory=lambda: client.chat.completions.create(
@@ -399,6 +423,7 @@ async def chat_with_tools_stream(
             messages=messages,
             tools=tools if tools else None,
             stream=True,
+            **options,
         ),
         parse_chunk=_parse_chat_tool_chunk,
     ):
@@ -413,6 +438,12 @@ async def chat_with_llm_stream(
 
     业务层保持原有接口不变；底层自动获得超时、重试和熔断能力。
     """
+    if fast_reply_enabled():
+        async for event in chat_with_tools_stream(messages, []):
+            if event["type"] == "text":
+                yield event["content"]
+        return
+
     async for event in _stream_with_resilience(
         operation="chat_with_llm_stream",
         request_factory=lambda: client.responses.create(

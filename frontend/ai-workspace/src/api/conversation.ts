@@ -272,6 +272,8 @@ async function* parseAgentStream(
         status: (obj.status as 'success' | 'error') ?? 'success',
         result: obj.result,
       }
+    } else if (eventType === 'error') {
+      throw new Error((obj.message as string) || 'Agent 执行失败')
     } else if (eventType === 'done') {
       yield {
         type: 'done',

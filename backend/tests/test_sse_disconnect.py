@@ -13,7 +13,7 @@ from services.generation_manager import (
 
 
 @pytest.fixture(autouse=True)
-def clear_generation_registry():
+def clear_generation_registry(evaluation_db):
     generation_manager._active_generations.clear()
     generation_manager._generation_snapshots.clear()
     yield

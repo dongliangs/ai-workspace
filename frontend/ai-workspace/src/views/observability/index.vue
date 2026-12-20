@@ -3,11 +3,11 @@
     <header class="page-head">
       <div>
         <p class="eyebrow">
-          Frontend Telemetry
+          AI WorkSpace · Evaluation
         </p>
-        <h1>运行时可观测性</h1>
+        <h1>运行监控与质量评测</h1>
         <p class="page-sub">
-          TTFT、业务事件与前端异常的当前进程聚合视图。
+          浏览器耗时、模型调用和质量评测均按当前账号统计。
         </p>
       </div>
       <div class="head-actions">
@@ -58,7 +58,7 @@
         <small>窗口内 {{ windowText }}</small>
       </article>
       <article class="metric">
-        <span class="metric-label">成功率</span>
+        <span class="metric-label">请求完成率</span>
         <strong>{{ formatRate(summary?.success_rate) }}</strong>
         <small>{{ summary?.completed_requests ?? 0 }} 次完成</small>
       </article>
@@ -89,7 +89,7 @@
         <div class="panel-head">
           <div>
             <h2>分模式 TTFT</h2>
-            <p>Chat、Agent 与知识库问答分开看长尾。</p>
+            <p>成功请求，排除续传。分段为 P50，完整耗时为平均值。各列分位数不能直接相加。</p>
           </div>
           <Activity :size="18" />
         </div>
@@ -102,6 +102,10 @@
                 <th>P50</th>
                 <th>P90</th>
                 <th>P95</th>
+                <th>等响应头</th>
+                <th>响应头到正文</th>
+                <th>渲染</th>
+                <th>完整耗时</th>
                 <th>异常 / 停止</th>
               </tr>
             </thead>
@@ -117,11 +121,15 @@
                 <td>{{ formatMs(item.p50_ms) }}</td>
                 <td>{{ formatMs(item.p90_ms) }}</td>
                 <td>{{ formatMs(item.p95_ms) }}</td>
+                <td>{{ formatMs(item.headers?.p50_ms) }}</td>
+                <td>{{ formatMs(item.after_headers?.p50_ms) }}</td>
+                <td>{{ formatMs(item.render?.p50_ms) }}</td>
+                <td>{{ formatMs(item.duration?.avg_ms) }}</td>
                 <td>{{ item.errors }} / {{ item.stopped }}</td>
               </tr>
               <tr v-if="!summary?.by_mode.length">
                 <td
-                  colspan="6"
+                  colspan="10"
                   class="empty-cell"
                 >
                   当前窗口暂无 TTFT 样本
@@ -136,13 +144,13 @@
         <div class="panel-head">
           <div>
             <h2>阶段拆分</h2>
-            <p>网络等待与前端渲染分别定位。</p>
+            <p>首段正文到达前包含网络、检索、工具和模型等待。</p>
           </div>
           <Timer :size="18" />
         </div>
         <div class="stage-list">
           <div class="stage-row">
-            <span>Network TTFT</span>
+            <span>请求到首段正文</span>
             <strong>{{ formatMs(summary?.network_ttft.p50_ms) }}</strong>
             <small>P90 {{ formatMs(summary?.network_ttft.p90_ms) }}</small>
           </div>
@@ -159,6 +167,12 @@
         </div>
       </section>
     </div>
+
+    <QualityPanel
+      v-if="summary?.quality"
+      :summary="summary"
+      @saved="loadSummary"
+    />
 
     <div class="split-grid lower">
       <section class="panel">
@@ -224,7 +238,7 @@
 
     <footer class="page-foot">
       <span>自动刷新 30 秒</span>
-      <span>数据源：当前 API 进程内存环形缓冲</span>
+      <span>数据保存在数据库中，按所选时间范围展示</span>
       <span v-if="summary">更新于 {{ formatTime(summary.generated_at) }}</span>
     </footer>
   </section>
@@ -232,6 +246,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import QualityPanel from './QualityPanel.vue'
 import {
   Activity,
   AlertTriangle,

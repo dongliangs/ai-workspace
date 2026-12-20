@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
+from core.async_execution import run_retrieval_sync
+from knowledge.vector_store import read_chunk_page
 from core.security import get_current_user
 from db.session import get_db
 from models.user import User
@@ -137,6 +139,24 @@ async def get_document_detail(
         data=DocumentResponse.model_validate(doc),
         message="获取文档详情成功",
     )
+
+
+@router.get("/knowledge-bases/{kb_id}/documents/{doc_id}/chunks")
+async def list_document_chunks(
+    kb_id: int,
+    doc_id: int,
+    start: int = Query(default=0, ge=0),
+    count: int = Query(default=10, ge=1, le=30),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    doc = await get_document(db, doc_id, current_user.id)
+    if doc is None or doc.knowledge_base_id != kb_id:
+        raise HTTPException(404, "文档不存在")
+    chunks = []
+    if start < doc.chunk_count:
+        chunks = await run_retrieval_sync(read_chunk_page, current_user.id, kb_id, doc.id, start, count)
+    return ApiResponse(code=0, data=chunks, message="ok")
 
 
 @router.post(

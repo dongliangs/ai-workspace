@@ -29,6 +29,7 @@ def _fast_retry_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """测试中关闭真实等待时间，只验证重试行为本身。"""
     monkeypatch.setattr(llm_module.settings, "llm_retry_base_delay_seconds", 0.0)
     monkeypatch.setattr(llm_module.settings, "llm_retry_max_delay_seconds", 0.0)
+    monkeypatch.setattr(llm_module.settings, "deepseek_fast_reply", False)
 
 
 @pytest.mark.asyncio

@@ -15,12 +15,15 @@
  * ===========================================================================
  */
 
+import { sendTelemetry } from './telemetryTransport'
+
 /** 三种对话模式，用于 TTFT 分维度对比 */
 export type TtftMode = 'chat' | 'agent' | 'knowledge'
 
 /** 创建 tracker 时已知的维度信息 */
 export interface TtftMeta {
   mode: TtftMode
+  is_resume?: boolean
   /** 本次是否新建会话（新建会话包含建会话的耗时，需要单独观察） */
   isNewConversation: boolean
   /** 本次请求是否绑定了知识库（Agent 绑定 / 知识库问答均为 true） */
@@ -29,12 +32,17 @@ export interface TtftMeta {
 
 /** 一条完整的 TTFT 记录（字段与后端 api/telemetry.py 保持一致） */
 export interface TtftRecord extends TtftMeta {
+  is_new_conversation: boolean
+  is_knowledge_bound: boolean
   trace_id: string
+  generation_id?: string | null
   model: string | null
   conversation_id: number | null
   /** 以下 *_at 均为 epoch 毫秒，便于日志平台跨端对齐 */
   request_start_at: number
   headers_at: number | null
+  headers_ms: number | null
+  after_headers_ms: number | null
   first_event_at: number | null
   first_non_empty_text_at: number | null
   first_render_at: number | null
@@ -86,14 +94,7 @@ function report(record: TtftRecord) {
   }
 
   // keepalive：页面跳转/关闭时仍尽量送出最后一条指标
-  void fetch(TELEMETRY_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(record),
-    keepalive: true,
-  }).catch(() => {
-    // 指标上报失败静默处理，不影响对话
-  })
+  sendTelemetry(TELEMETRY_URL, record)
 }
 
 /**
@@ -160,7 +161,7 @@ export function createTtftTracker(meta: TtftMeta) {
       chunkCount += 1
     },
     /** 流结束/异常/中断时统一收尾并上报，重复调用只上报一次 */
-    finish(opts: { errorCode?: string | null; userStopped?: boolean } = {}) {
+    finish(opts: { generationId?: string | null; errorCode?: string | null; userStopped?: boolean } = {}) {
       if (reported) return
       reported = true
 
@@ -178,11 +179,18 @@ export function createTtftTracker(meta: TtftMeta) {
 
       report({
         ...meta,
+        is_new_conversation: meta.isNewConversation,
+        is_knowledge_bound: meta.isKnowledgeBound,
         trace_id: traceId,
+        generation_id: opts.generationId,
         model,
         conversation_id: conversationId,
         request_start_at: startedWall,
         headers_at: headersWall,
+        headers_ms: headersWall !== null && fetchStartPerf !== null
+          ? Math.max(0, Math.round(wallNowFromPerf(fetchStartPerf, headersWall))) : null,
+        after_headers_ms: firstTextWall !== null && headersWall !== null
+          ? Math.max(0, firstTextWall - headersWall) : null,
         first_event_at: firstEventWall,
         first_non_empty_text_at: firstTextWall,
         first_render_at: firstRenderWall,
