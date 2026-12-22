@@ -54,6 +54,18 @@ describe('WebSearchSources', () => {
     expect(wrapper.find('section.web-sources').exists()).toBe(false)
   })
 
+  it('展示网页标题、跳转后的来源与截断提示，过滤非法链接', async () => {
+    const tool = { id: 2, tool: 'read_url', status: 'success' as const }
+    const result = { url: 'https://example.org/post', title: '示例文章', truncated: true }
+    const wrapper = mount(ToolCard, { props: { tool: { ...tool, result } } })
+    expect(wrapper.text()).toContain('读取网页')
+    expect(wrapper.get('a').text()).toBe('示例文章')
+    expect(wrapper.get('a').attributes('href')).toBe(result.url)
+    expect(wrapper.text()).toContain('部分正文')
+    await wrapper.setProps({ tool: { ...tool, result: { url: 'javascript:void(0)' } } })
+    expect(wrapper.find('a').exists()).toBe(false)
+  })
+
   it('renders web search sources inside the tool card', () => {
     const wrapper = mount(ToolCard, {
       props: {

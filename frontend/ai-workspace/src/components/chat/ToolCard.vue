@@ -47,6 +47,13 @@
       v-if="tool.tool === 'web_search' && tool.status === 'success'"
       :result="tool.result"
     />
+    <!-- 跳转后以实际读取的网页为准，历史消息也走相同的地址校验。 -->
+    <div v-if="page" class="tool-args">
+      <a :href="page.url" target="_blank" rel="noopener noreferrer" class="arg-val">
+        {{ page.title }}
+      </a>
+      <span v-if="page.truncated">仅提取了部分正文</span>
+    </div>
   </div>
 </template>
 
@@ -85,7 +92,26 @@ const TOOL_META: Record<string, { icon: Component; label: string }> = {
   generate_chart: { icon: BarChart3, label: '图表生成' },
   knowledge_search: { icon: BookOpen, label: '知识库检索' },
   web_search: { icon: Globe2, label: '联网搜索' },
+  read_url: { icon: Globe2, label: '读取网页' },
 }
+
+const page = computed(() => {
+  const { tool, status, result } = props.tool
+  if (tool !== 'read_url' || status !== 'success' || !result || typeof result !== 'object') return null
+  const data = result as Record<string, unknown>
+  if (typeof data.url !== 'string') return null
+  try {
+    const url = new URL(data.url)
+    if (!['http:', 'https:'].includes(url.protocol)) return null
+    return {
+      url: url.href,
+      title: typeof data.title === 'string' && data.title.trim() ? data.title : url.hostname,
+      truncated: data.truncated === true,
+    }
+  } catch {
+    return null
+  }
+})
 
 const toolIcon = computed<Component>(
   () => TOOL_META[props.tool.tool]?.icon ?? Wrench,

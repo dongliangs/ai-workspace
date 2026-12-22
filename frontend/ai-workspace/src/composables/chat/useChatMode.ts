@@ -97,6 +97,7 @@ export function useChatMode(mode: ChatMode) {
     { id: 'generate_chart', name: '图表生成', desc: '可视化图表', icon: BarChart3 },
     { id: 'knowledge_search', name: '知识库检索', desc: '检索绑定的知识库', icon: BookOpen },
     { id: 'web_search', name: '联网搜索', desc: '搜索最新公开信息', icon: Globe2 },
+    { id: 'read_url', name: '读取网页', desc: '读取消息中的首个公开网址', icon: Globe2 },
   ]
 
   const selectedTools = ref<string[]>([])

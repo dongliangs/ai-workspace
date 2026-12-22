@@ -31,6 +31,7 @@ import logging
 from typing import Any, AsyncGenerator
 
 from agent.executor import execute_tool
+from agent.tools.read_url import PageError, message_url, with_page
 from agent.prompts import SYSTEM_PROMPT
 from agent.registry import ToolRegistry, registry
 from agent.schema import ToolResult
@@ -128,6 +129,22 @@ class AgentRuntime:
 
         # 获取传给 LLM 的工具 Schema
         tool_defs = self.registry.get_definitions(tool_names)
+        # 仅允许读取用户当前提供的地址，避免模型自行构造网址或重复读取。
+        if any(tool["function"]["name"] == "read_url" for tool in tool_defs):
+            tool_defs = [tool for tool in tool_defs if tool["function"]["name"] != "read_url"]
+            url = message_url(context.messages)
+            if url and not (cancel_event and cancel_event.is_set()):
+                yield {"type": "tool_start", "tool": "read_url", "arguments": {"url": url}}
+                try:
+                    page = await self.registry.get_handler("read_url")(url=url)
+                except PageError as error:
+                    yield {"type": "tool_result", "tool": "read_url", "status": "error", "result": str(error)}
+                    yield {"type": "text", "content": str(error)}
+                    return
+                context.messages = with_page(context.messages, page)
+                # 历史记录与 SSE 卡片只保存标题和来源，正文仅交给模型。
+                yield {"type": "tool_result", "tool": "read_url", "status": "success",
+                       "result": {key: page[key] for key in ("title", "url", "truncated")}}
         allowed = {item["function"]["name"] for item in tool_defs}
         metrics = current_metrics.get()
 

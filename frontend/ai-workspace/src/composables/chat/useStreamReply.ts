@@ -1164,6 +1164,7 @@ export function useStreamReply(opts: {
       generate_chart: '生成图表',
       knowledge_search: '检索知识库',
       web_search: '联网搜索',
+      read_url: '读取网页',
     }
     return map[tool] ?? tool
   }

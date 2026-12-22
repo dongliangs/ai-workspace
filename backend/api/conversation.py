@@ -21,6 +21,7 @@ from schemas.conversation import (
     MessageResponse,
 )
 from core.config import settings
+from agent.tools.read_url import PageError, message_url, read_url_handler, with_page
 from services.llm_service import chat_with_llm_stream
 from services.file_service import associate_files_with_message
 from services.generation_manager import (
@@ -309,7 +310,18 @@ async def _stream_assistant_message(
         if is_generation_cancelled(generation):
             cancelled = True
         else:
-            llm_stream = chat_with_llm_stream(llm_messages)
+            # 首帧发出后才读取网页，继续沿用原来的取消、续传和消息保存流程。
+            url = message_url(llm_messages)
+            if url:
+                try:
+                    page = await read_url_handler(url)
+                    llm_messages = with_page(llm_messages, page)
+                except PageError as error:
+                    full_content.append(str(error))
+                    yield _sse({"type": "delta", "content": str(error)})
+            cancelled = is_generation_cancelled(generation)
+            if not cancelled and not full_content:
+                llm_stream = chat_with_llm_stream(llm_messages)
 
         try:
             if llm_stream is not None:

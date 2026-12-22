@@ -21,6 +21,7 @@ from agent.tools.analyze_excel import analyze_excel_definition, analyze_excel_ha
 from agent.tools.generate_chart import generate_chart_definition, generate_chart_handler
 from agent.tools.knowledge_search import knowledge_search_definition, knowledge_search_handler
 from agent.tools.web_search import web_search_definition, web_search_handler
+from agent.tools.read_url import read_url_definition, read_url_handler
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,8 @@ def register_all_tools() -> None:
     """
     registry.register(calculator_definition, calculator_handler)
     registry.register(analyze_excel_definition, analyze_excel_handler)
+    # 网页读取只使用本轮用户提供的链接。
+    registry.register(read_url_definition, read_url_handler)
     registry.register(generate_chart_definition, generate_chart_handler)
     registry.register(knowledge_search_definition, knowledge_search_handler)
     registry.register(web_search_definition, web_search_handler)
