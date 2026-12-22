@@ -16,6 +16,7 @@ LangChain Retriever 链路：
 """
 import logging
 from typing import Any
+from langchain_milvus import Milvus
 
 from core.config import settings
 from knowledge.vector_store import similarity_search
@@ -28,6 +29,7 @@ def retrieve(
     user_id: int,
     kb_id: int,
     top_k: int | None = None,
+    store: Milvus | None = None,
 ) -> list[dict[str, Any]]:
     """
     检索与问题最相关的知识片段。
@@ -50,6 +52,7 @@ def retrieve(
         user_id=user_id,
         kb_id=kb_id,
         top_k=top_k or settings.retrieval_top_k,
+        store=store,
     )
 
     # 阈值过滤

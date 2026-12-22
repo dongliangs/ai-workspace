@@ -168,6 +168,8 @@
       </section>
     </div>
 
+    <BenchmarkPanel />
+
     <QualityPanel
       v-if="summary?.quality"
       :summary="summary"
@@ -246,6 +248,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import BenchmarkPanel from './BenchmarkPanel.vue'
 import QualityPanel from './QualityPanel.vue'
 import {
   Activity,

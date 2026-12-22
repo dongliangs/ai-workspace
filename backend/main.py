@@ -18,6 +18,8 @@ from api.document import router as document_router
 from api.knowledge_chat import router as knowledge_chat_router
 from api.generation import router as generation_router
 from api.telemetry import router as telemetry_router
+from api.benchmarking import router as benchmarking_router
+from benchmarking.runs import interrupt_unfinished_runs, stop_active_run
 from agent.bootstrap import register_all_tools
 from core.async_execution import shutdown_executors
 from core.security import initialize_rsa_keys
@@ -49,6 +51,7 @@ async def lifespan(app: FastAPI):
     # 所有 worker 启动时加载同一份持久化私钥，配置错误时直接拒绝启动。
     initialize_rsa_keys()
     await create_tables()
+    await interrupt_unfinished_runs()
     register_all_tools()  # 注册 Agent 工具到全局 registry
     # V0.3: 初始化 Milvus-lite collection
     from knowledge.vector_store import init_collection
@@ -56,6 +59,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        await stop_active_run()
         # 关闭应用时释放 RAG 线程池，避免后台线程继续持有资源。
         shutdown_executors()
 
@@ -74,6 +78,7 @@ app.include_router(knowledge_chat_router, prefix="/api")
 app.include_router(generation_router, prefix="/api")
 # 前端性能指标（TTFT）上报
 app.include_router(telemetry_router, prefix="/api")
+app.include_router(benchmarking_router, prefix="/api")
 
 #统一处理HttpException
 @app.exception_handler(HTTPException)

@@ -48,6 +48,17 @@ class _LazyEmbeddings:
         return get_embeddings().embed_query(text)
 
 
+def make_vector_store(collection_name: str, *, drop_old: bool = False) -> Milvus:
+    return Milvus(
+        embedding_function=_LazyEmbeddings(),
+        collection_name=collection_name,
+        connection_args={"uri": settings.milvus_db_path},
+        auto_id=True,
+        drop_old=drop_old,
+        index_params={"metric_type": "IP", "index_type": "FLAT"},
+    )
+
+
 def get_vector_store() -> Milvus:
     """获取 LangChain Milvus VectorStore 单例。"""
     global _vector_store
@@ -59,16 +70,7 @@ def get_vector_store() -> Milvus:
                     "初始化 LangChain Milvus, db=%s",
                     settings.milvus_db_path,
                 )
-                _vector_store = Milvus(
-                    embedding_function=_LazyEmbeddings(),
-                    collection_name=settings.milvus_collection_name,
-                    connection_args={"uri": settings.milvus_db_path},
-                    auto_id=True,
-                    index_params={
-                        "metric_type": "IP",
-                        "index_type": "FLAT",
-                    },
-                )
+                _vector_store = make_vector_store(settings.milvus_collection_name)
                 logger.info("LangChain Milvus VectorStore 初始化完成")
     return _vector_store
 
@@ -111,6 +113,8 @@ def similarity_search(
     user_id: int,
     kb_id: int,
     top_k: int | None = None,
+    *,
+    store: Milvus | None = None,
 ) -> list[dict[str, Any]]:
     """
     相似度检索（LangChain 自动向量化 + expr filter）。
@@ -127,7 +131,8 @@ def similarity_search(
     k = top_k or settings.retrieval_top_k
     expr = f"user_id == {user_id} and kb_id == {kb_id}"
 
-    results = get_vector_store().similarity_search_with_score(
+    vector_store = store if store is not None else get_vector_store()
+    results = vector_store.similarity_search_with_score(
         query, k=k, expr=expr
     )
 

@@ -256,6 +256,7 @@ class AgentRuntime:
                         "user_id": context.user_id,
                         "kb_id": context.kb_id,
                     },
+                    tool_registry=self.registry,
                 )
 
                 # Observation: 通知前端工具执行结果

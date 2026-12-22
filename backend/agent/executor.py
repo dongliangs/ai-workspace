@@ -19,7 +19,7 @@ Tool Executor —— 工具执行器。
 import inspect
 import logging
 
-from agent.registry import registry
+from agent.registry import ToolRegistry, registry
 from agent.schema import ToolResult
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,8 @@ async def execute_tool(
     name: str,
     arguments: dict,
     context: dict | None = None,
+    *,
+    tool_registry: ToolRegistry | None = None,
 ) -> ToolResult:
     """
     执行指定工具，返回结构化结果。
@@ -65,7 +67,7 @@ async def execute_tool(
         - status="success": data 为工具返回的数据
         - status="error":   error 为错误信息
     """
-    handler = registry.get_handler(name)
+    handler = (tool_registry if tool_registry is not None else registry).get_handler(name)
     if handler is None:
         logger.warning("未注册的工具: %s", name)
         return ToolResult.failure(name, f"未注册的工具: {name}")
