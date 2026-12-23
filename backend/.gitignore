@@ -39,6 +39,7 @@ logs/
 .mypy_cache/
 .ruff_cache/
 .cache/
+hf_cache/
 *.sqlite3
 
 # ===== IDE / 编辑器 =====

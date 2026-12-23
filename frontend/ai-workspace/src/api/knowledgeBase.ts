@@ -90,7 +90,7 @@ export interface KnowledgeDoc {
   name: string
   /** 文件字节数 */
   size: number
-  /** 扩展名（小写不含点）：pdf / docx / txt */
+  /** 扩展名（小写不含点）：pdf / docx / txt / md */
   ext: string
   status: DocStatus
   /** 可检索片段数（status=indexed 时有值，其余为 0） */

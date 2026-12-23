@@ -32,7 +32,7 @@ from services.file_service import save_upload_file, validate_file_extension, val
 router = APIRouter(tags=["document"])
 
 # 知识库支持的文件类型
-KB_ALLOWED_EXTENSIONS = {"pdf", "docx", "txt"}
+KB_ALLOWED_EXTENSIONS = {"pdf", "docx", "txt", "md"}
 
 
 @router.post(
@@ -48,7 +48,7 @@ async def upload_document(
     """
     上传文档到知识库并构建索引。
 
-    支持 PDF / DOCX / TXT，索引构建同步执行（V0.3 首版）。
+    支持 PDF / DOCX / TXT / MD，索引构建同步执行（V0.3 首版）。
     """
     # 1. 校验知识库归属
     kb = await get_knowledge_base(db, kb_id, current_user.id)

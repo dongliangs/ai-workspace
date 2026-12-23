@@ -61,7 +61,7 @@ class KnowledgeDocument(Base):
     file_type: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        comment="文件类型: pdf/docx/txt",
+        comment="文件类型: pdf/docx/txt/md",
     )
     # 索引状态
     status: Mapped[DocumentStatus] = mapped_column(
