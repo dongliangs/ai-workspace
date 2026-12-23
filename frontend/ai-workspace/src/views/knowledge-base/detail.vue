@@ -101,7 +101,7 @@
           type="file"
           multiple
           hidden
-          accept=".pdf,.docx,.txt"
+          accept=".pdf,.docx,.md,.txt"
           @change="onFileChange"
         >
         <div class="upload-icon">
@@ -111,7 +111,7 @@
           {{ kbStore.docs.length ? '点击或拖拽文件到此处上传' : '上传第一份文档，开始构建知识库' }}
         </div>
         <div class="upload-sub">
-          支持 <b>PDF / DOCX / TXT</b> 格式，单文件不超过 20MB；上传后自动解析并建立索引
+          支持 <b>PDF / DOCX / MD / TXT</b> 格式，单文件不超过 20MB；上传后自动解析并建立索引
         </div>
       </div>
 
@@ -556,8 +556,8 @@ function removeUploading(uid: number) {
 async function handleFiles(files: File[]) {
   for (const f of files) {
     const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
-    if (!['pdf', 'docx', 'txt'].includes(ext)) {
-      ElMessage.error(`「${f.name}」格式不支持，仅支持 PDF / DOCX / TXT`)
+    if (!['pdf', 'docx', 'md', 'txt'].includes(ext)) {
+      ElMessage.error(`「${f.name}」格式不支持，仅支持 PDF / DOCX / MD / TXT`)
       continue
     }
     if (f.size > 20 * 1024 * 1024) {

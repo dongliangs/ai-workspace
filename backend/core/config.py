@@ -104,6 +104,18 @@ class Settings(BaseSettings):
     # 同步检索任务的独立并发数与超时时间（单位：秒）
     rag_retrieval_concurrency: int = Field(default=2, ge=1)
     rag_retrieval_timeout_seconds: float = Field(default=30.0, gt=0)
+    # ---- 混合检索（BM25 关键词召回 + 向量召回）----
+    hybrid_enabled: bool = True
+    hybrid_candidate_k: int = 20
+    rrf_k: int = 60
+    rrf_dense_weight: float = 1.0
+    rrf_keyword_weight: float = 1.0
+    # ---- 召回后重排（CrossEncoder）----
+    rerank_enabled: bool = True
+    rerank_model_name: str = "BAAI/bge-reranker-base"
+    rerank_candidate_k: int = 10
+    rerank_score_threshold: float = 0.3
+    reranker_cache_dir: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

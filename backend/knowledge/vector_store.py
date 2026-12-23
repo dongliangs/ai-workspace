@@ -104,6 +104,7 @@ def add_documents(docs: list[Document]) -> int:
     if not docs:
         return 0
     get_vector_store().add_documents(docs)
+    _clear_bm25_cache()
     logger.info("写入 %d 条向量", len(docs))
     return len(docs)
 
@@ -149,6 +150,37 @@ def similarity_search(
     return output
 
 
+def list_kb_chunks(user_id: int, kb_id: int, limit: int = 16384) -> list[dict[str, Any]]:
+    """
+    拉取知识库全部 chunk 文本（供 BM25 关键词检索使用）。
+
+    返回结构与 similarity_search 同构（不含向量分数）。
+    """
+    rows = _get_pymilvus_client().query(
+        collection_name=settings.milvus_collection_name,
+        filter=f"user_id == {user_id} and kb_id == {kb_id}",
+        output_fields=["text", "document_id", "chunk_index", "page_number"],
+        limit=limit,
+    )
+    return [
+        {
+            "content": row.get("text", ""),
+            "document_id": int(row.get("document_id", 0)),
+            "chunk_index": int(row.get("chunk_index", 0)),
+            "page_number": int(row.get("page_number", -1)),
+        }
+        for row in rows
+        if row.get("text")
+    ]
+
+
+def _clear_bm25_cache() -> None:
+    """向量写入/删除后使 BM25 关键词索引缓存失效（延迟导入避免循环依赖）。"""
+    from knowledge import bm25
+
+    bm25.clear_cache()
+
+
 def read_chunk_page(user_id: int, kb_id: int, document_id: int, start: int, count: int):
     """按当前用户和文档读取原始分块，不经相似度筛选。"""
     rows = _get_pymilvus_client().query(
@@ -170,6 +202,7 @@ def delete_by_document(document_id: int) -> None:
         collection_name=settings.milvus_collection_name,
         filter=f"document_id == {document_id}",
     )
+    _clear_bm25_cache()
     logger.info("已删除 document_id=%d 的所有向量", document_id)
 
 
@@ -179,4 +212,5 @@ def delete_by_knowledge_base(kb_id: int) -> None:
         collection_name=settings.milvus_collection_name,
         filter=f"kb_id == {kb_id}",
     )
+    _clear_bm25_cache()
     logger.info("已删除 kb_id=%d 的所有向量", kb_id)

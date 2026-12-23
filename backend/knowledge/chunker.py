@@ -81,8 +81,12 @@ def split_documents(docs: list[Document]) -> list[Document]:
     splitter = get_splitter()
     chunks = splitter.split_documents(docs)
 
-    # 追加 chunk_index（全局连续编号）
+    # Markdown 章节：把标题路径注入每个 chunk 正文首行，保证拆分后的 chunk 仍带章节上下文
+    # 注入后移除 heading_path，保持入库 metadata 字段集合与其他文档类型一致
     for i, chunk in enumerate(chunks):
+        heading_path = chunk.metadata.pop("heading_path", None)
+        if heading_path and not chunk.page_content.startswith(heading_path):
+            chunk.page_content = f"{heading_path}\n{chunk.page_content}"
         chunk.metadata["chunk_index"] = i
 
     logger.info("切分完成: %d 文档 → %d chunks", len(docs), len(chunks))
